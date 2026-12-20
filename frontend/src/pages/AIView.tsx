@@ -75,7 +75,7 @@ export function AIView({ projectId }: { projectId: string }) {
 
       {disabled && (
         <div className="card" style={{ borderColor: "var(--warn)", marginBottom: "1rem" }}>
-          IA não configurada. Adicione <code>OPENAI_API_KEY</code> no env do serviço <strong>loregrid-api</strong> e faça o redeploy.
+          IA não configurada. Adicione <code>OPENROUTER_API_KEY</code> no env do serviço da API e faça o redeploy.
         </div>
       )}
       {msg && <div className="muted" style={{ marginBottom: 8 }}>{msg}</div>}
