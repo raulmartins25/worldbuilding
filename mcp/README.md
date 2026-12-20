@@ -13,11 +13,21 @@ Conector remoto (MCP, Streamable HTTP) para administrar o Loregrid pelo Claude.
 | Visão geral | `loregrid_overview`, `app_health` |
 | Banco (schema `loregrid`, usuário `loregrid`) | `db_list_tables`, `db_describe_table`, `db_query` (somente leitura), `db_execute` (escrita, com `dry_run`), `db_migrations` |
 | Dados do app | `app_stats`, `app_list_users`, `app_list_projects`, `app_search_entries`, `app_get_entry` |
+| Importar histórias | `lore_guide`, `lore_create_project`, `lore_world_index`, `lore_import`, `lore_update_entry`, `lore_delete_entries` |
 | Servidor | `containers_status`, `container_logs`, `deploy_redeploy` |
 | Código (GitHub) | `repo_recent_commits`, `repo_list_files`, `repo_read_file`, `repo_write_file`*, `repo_delete_file`* |
 | IA (OpenRouter) | `ai_status`, `ai_reembed_entries` |
 
 \* exigem `GITHUB_TOKEN`.
+
+## Importar histórias de outros chats
+
+Em qualquer chat do Claude com o conector **Loregrid** ligado, peça algo como:
+"Importa essa história para o mundo *X* no Loregrid".
+
+O Claude lê o texto, chama `lore_guide` e `lore_world_index`, e grava tudo com `lore_import`: fichas, relações, hierarquia, tags, atributos e linha do tempo.
+A extração é feita pelo próprio Claude: a importação não usa créditos do OpenRouter.
+Embeddings (busca semântica do app) são opcionais (`embed=true` ou `ai_reembed_entries`).
 
 ## Variáveis de ambiente
 

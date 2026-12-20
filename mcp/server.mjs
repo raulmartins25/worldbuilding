@@ -1,6 +1,6 @@
 // Loregrid MCP — conector remoto (Streamable HTTP) para administrar o Loregrid pelo Claude.
 // Endpoint: POST /mcp/<MCP_SECRET>   (o segredo no caminho é a autenticação)
-// Ferramentas: banco (schema loregrid), dados do app, saúde, containers/logs, deploy, código no GitHub e IA.
+// Ferramentas: banco (schema loregrid), dados do app, importação de histórias, saúde, containers/logs, deploy, código no GitHub e IA.
 
 import express from "express";
 import postgres from "postgres";
@@ -156,7 +156,7 @@ const RO = { readOnlyHint: true, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
 
 function buildServer() {
-  const server = new McpServer({ name: "loregrid", version: "1.0.0" });
+  const server = new McpServer({ name: "loregrid", version: "1.1.0" });
   const tool = (name, title, description, inputSchema, annotations, handler) =>
     server.registerTool(name, { title, description, inputSchema, annotations: { title, ...annotations } }, safe(handler));
 
@@ -535,8 +535,475 @@ function buildServer() {
       return ok({ candidatos: rows.length, atualizados: feitos, erros });
     });
 
+  // ══ importação de histórias (Claude extrai; o servidor só grava — sem gastar IA) ══
+  tool("lore_guide", "Guia de importação de histórias",
+    "LEIA ANTES DE IMPORTAR. Explica como transformar uma história/conversa em fichas do Loregrid: tipos de ficha, campos de cada tipo, tipos de relação, hierarquia (contém), linha do tempo e como evitar duplicatas.",
+    {}, RO, async () => ok(LORE_GUIDE));
+
+  tool("lore_create_project", "Criar mundo (projeto)",
+    "Cria um novo mundo/projeto no Loregrid para um usuário (padrão: o único usuário, se houver só um). Devolve o project_id.",
+    {
+      name: z.string().min(1),
+      description: z.string().optional(),
+      owner_email: z.string().optional().describe("e-mail do dono; opcional se só existir um usuário"),
+    },
+    { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    async ({ name, description, owner_email }) => {
+      const owner = await resolveOwner(owner_email);
+      let slug = slugify(name);
+      const [clash] = await sql`SELECT 1 FROM projects WHERE user_id = ${owner.id} AND slug = ${slug}`;
+      if (clash) slug = `${slug}-${Math.random().toString(16).slice(2, 6)}`;
+      const [p] = await sql`INSERT INTO projects (user_id, name, slug, description) VALUES (${owner.id}, ${name}, ${slug}, ${description ?? null}) RETURNING id, name, slug`;
+      await sql`INSERT INTO boards (project_id, name) VALUES (${p.id}, 'Main')`;
+      return ok({ project_id: p.id, name: p.name, slug: p.slug, dono: owner.email });
+    });
+
+  tool("lore_world_index", "Índice do mundo",
+    "Lista TODAS as fichas de um mundo (id, tipo, título, resumo curto), a hierarquia e os eventos da linha do tempo. Use antes de importar para reaproveitar fichas existentes e não duplicar.",
+    { project_id: z.string().uuid() }, RO, async ({ project_id }) => {
+      const [p] = await sql`SELECT p.id, p.name, u.email AS dono FROM projects p JOIN users u ON u.id = p.user_id WHERE p.id = ${project_id}`;
+      if (!p) throw new Error("projeto não encontrado");
+      const ents = await sql`SELECT id, type, title, status, left(coalesce(summary, ''), 160) AS resumo FROM entries WHERE project_id = ${project_id} ORDER BY type, title`;
+      const tree = await sql`SELECT c.title AS contem, m.title AS membro, ms.role FROM memberships ms JOIN entries c ON c.id = ms.container_id JOIN entries m ON m.id = ms.member_id WHERE ms.project_id = ${project_id}`;
+      const rels = await sql`SELECT count(*)::int AS n FROM relationships WHERE project_id = ${project_id}`;
+      const evs = await sql`SELECT title, start_value AS ano, end_value AS ano_fim FROM timeline_events WHERE project_id = ${project_id} ORDER BY start_value`;
+      const tags = await sql`SELECT name FROM tags WHERE project_id = ${project_id} ORDER BY name`;
+      return ok({ mundo: { ...p }, total_fichas: ents.length, fichas: ents.map((r) => ({ ...r })), hierarquia: tree.map((r) => ({ ...r })), relacoes: rels[0].n, linha_do_tempo: evs.map((r) => clean({ ...r })), tags: tags.map((t) => t.name) });
+    });
+
+  tool("lore_import", "Importar história para o mundo",
+    "Grava de uma vez fichas, relações, hierarquia (contém), tags, atributos e eventos da linha do tempo num mundo. Referências entre itens são feitas pelo TÍTULO da ficha (sem diferenciar maiúsculas). Fichas com título já existente são reaproveitadas conforme on_existing. Tudo numa transação: se algo falhar, nada é gravado. Use dry_run=true para pré-visualizar. Leia lore_guide antes.",
+    {
+      project_id: z.string().uuid(),
+      entries: z.array(z.object({
+        title: z.string().min(1),
+        type: z.enum(ENTRY_TYPES),
+        summary: z.string().optional().describe("1–3 frases"),
+        body: z.string().optional().describe("texto longo em Markdown simples (#, ##, -, **negrito**, *itálico*); para capítulo/cena, o texto da história"),
+        status: z.enum(["draft", "canon", "archived"]).optional(),
+        importance: z.number().int().min(0).max(5).optional(),
+        metadata: z.record(z.any()).optional().describe("campos do tipo (veja lore_guide), ex.: {raca, idade, ocupacao}"),
+        tags: z.array(z.string()).optional(),
+        attributes: z.record(z.union([z.string(), z.number()])).optional().describe("atributos livres chave→valor, ex.: {altura: '1,80 m'}"),
+      })).optional(),
+      relationships: z.array(z.object({
+        source: z.string(), target: z.string(),
+        type: z.string().describe("aliado_de, inimigo_de, pai_de, mae_de, casado_com, governa, pertence_a, aparece_em, contem — ou outro em snake_case"),
+        label: z.string().optional(),
+      })).optional(),
+      memberships: z.array(z.object({
+        container: z.string().describe("título do que contém (ex.: reino, facção, capítulo)"),
+        member: z.string().describe("título do que está contido"),
+        role: z.string().optional(),
+      })).optional(),
+      timeline: z.array(z.object({
+        title: z.string(),
+        year: z.number().int().describe("ano no calendário do mundo (pode ser negativo)"),
+        end_year: z.number().int().optional(),
+        description: z.string().optional(),
+        entry: z.string().optional().describe("ficha principal do evento (título)"),
+        participants: z.array(z.string()).optional().describe("outras fichas envolvidas (títulos)"),
+        importance: z.number().int().min(0).max(5).optional(),
+        color: z.string().optional(),
+      })).optional(),
+      on_existing: z.enum(["fill", "append", "overwrite", "skip"]).optional()
+        .describe("ficha com mesmo título: fill = só preenche o que estiver vazio (padrão); append = também acrescenta o body ao final; overwrite = substitui os campos enviados; skip = não mexe"),
+      default_status: z.enum(["draft", "canon"]).optional().describe("status das fichas novas (padrão draft)"),
+      embed: z.boolean().optional().describe("gera embeddings das fichas tocadas (usa créditos do OpenRouter; padrão false)"),
+      dry_run: z.boolean().optional(),
+    },
+    WRITE, async (args) => {
+      const r = await loreImport(args);
+      return ok(r);
+    });
+
+  tool("lore_update_entry", "Atualizar ficha",
+    "Altera uma ficha existente (por id, ou por título dentro de um mundo): título, tipo, resumo, corpo (substituir ou acrescentar), status, importância, metadados (mesclados), tags e atributos.",
+    {
+      id: z.string().uuid().optional(),
+      project_id: z.string().uuid().optional(),
+      title: z.string().optional().describe("título atual (se não passar id)"),
+      new_title: z.string().optional(),
+      type: z.enum(ENTRY_TYPES).optional(),
+      summary: z.string().optional(),
+      body: z.string().optional().describe("Markdown simples"),
+      body_mode: z.enum(["replace", "append"]).optional().describe("padrão replace"),
+      status: z.enum(["draft", "canon", "archived"]).optional(),
+      importance: z.number().int().min(0).max(5).optional(),
+      metadata: z.record(z.any()).optional().describe("chaves mescladas; valor null remove a chave"),
+      add_tags: z.array(z.string()).optional(),
+      remove_tags: z.array(z.string()).optional(),
+      attributes: z.record(z.union([z.string(), z.number(), z.null()])).optional().describe("null remove o atributo"),
+    }, WRITE, async (a) => {
+      const out = await sql.begin(async (tx) => {
+        let e;
+        if (a.id) [e] = await tx`SELECT * FROM entries WHERE id = ${a.id}`;
+        else if (a.project_id && a.title) [e] = await tx`SELECT * FROM entries WHERE project_id = ${a.project_id} AND lower(trim(title)) = ${norm(a.title)} ORDER BY created_at LIMIT 1`;
+        else throw new Error("informe id, ou project_id + title");
+        if (!e) throw new Error("ficha não encontrada");
+        const set = {};
+        if (a.new_title) set.title = a.new_title;
+        if (a.type) set.type = a.type;
+        if (a.summary !== undefined) set.summary = a.summary;
+        if (a.status) set.status = a.status;
+        if (a.importance !== undefined) set.importance = a.importance;
+        if (a.body !== undefined) set.body = a.body_mode === "append" ? appendDoc(e.body, mdToDoc(a.body)) : mdToDoc(a.body);
+        if (a.metadata) {
+          const md = { ...(e.metadata ?? {}) };
+          for (const [k, v] of Object.entries(a.metadata)) if (v === null) delete md[k]; else md[k] = v;
+          set.metadata = md;
+        }
+        if (Object.keys(set).length) {
+          const ser = { ...set };
+          if (ser.body) ser.body = tx.json(ser.body);
+          if (ser.metadata) ser.metadata = tx.json(ser.metadata);
+          await tx`UPDATE entries SET ${tx(ser, ...Object.keys(ser))} WHERE id = ${e.id}`;
+        }
+        for (const t of a.add_tags ?? []) await addTag(tx, e.project_id, e.id, t);
+        for (const t of a.remove_tags ?? []) await tx`DELETE FROM entry_tags et USING tags t WHERE et.tag_id = t.id AND et.entry_id = ${e.id} AND lower(t.name) = ${norm(t)}`;
+        for (const [k, v] of Object.entries(a.attributes ?? {})) {
+          if (v === null) await tx`DELETE FROM attributes WHERE entry_id = ${e.id} AND key = ${k}`;
+          else await upsertAttr(tx, e.project_id, e.id, k, v);
+        }
+        return { id: e.id, titulo: set.title ?? e.title, campos_alterados: Object.keys(set), tags_adicionadas: a.add_tags?.length ?? 0, atributos: Object.keys(a.attributes ?? {}).length };
+      });
+      return ok(out);
+    });
+
+  tool("lore_delete_entries", "Apagar fichas",
+    "Apaga fichas pelo id (e, junto, suas relações, hierarquia, tags, atributos e cards no canvas). Útil para desfazer uma importação. Não dá para desfazer.",
+    { ids: z.array(z.string().uuid()).min(1).max(500) },
+    WRITE, async ({ ids }) => {
+      const rows = await sql`DELETE FROM entries WHERE id IN ${sql(ids)} RETURNING id, title`;
+      return ok({ apagadas: rows.length, fichas: rows.map((r) => r.title) });
+    });
+
   return server;
 }
+
+// ══ importação de histórias: helpers ═══════════════════════════════════════
+const ENTRY_TYPES = [
+  "character", "location", "region", "faction", "item", "magic_system",
+  "species", "creature", "deity", "religion", "event", "lore",
+  "language", "scene", "chapter", "note",
+];
+
+const norm = (s) => String(s ?? "").trim().toLowerCase();
+
+function slugify(name) {
+  return (
+    name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 60) || "world"
+  );
+}
+
+async function resolveOwner(email) {
+  if (email) {
+    const [u] = await sql`SELECT id, email FROM users WHERE email = ${email}`;
+    if (!u) throw new Error(`usuário ${email} não encontrado`);
+    return u;
+  }
+  const us = await sql`SELECT id, email FROM users ORDER BY created_at LIMIT 2`;
+  if (us.length === 1) return us[0];
+  if (!us.length) throw new Error("não há usuários no Loregrid — crie uma conta no site primeiro");
+  throw new Error("há mais de um usuário: informe owner_email");
+}
+
+// ── Markdown simples → documento Tiptap (StarterKit) ──
+function inlineToNodes(text) {
+  const nodes = [];
+  const re = /(\*\*[^*]+\*\*|__[^_]+__|\*[^*\s][^*]*\*|_[^_\s][^_]*_)/g;
+  let last = 0;
+  let m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) nodes.push({ type: "text", text: text.slice(last, m.index) });
+    const tok = m[0];
+    const bold = tok.startsWith("**") || tok.startsWith("__");
+    const inner = bold ? tok.slice(2, -2) : tok.slice(1, -1);
+    if (inner) nodes.push({ type: "text", text: inner, marks: [{ type: bold ? "bold" : "italic" }] });
+    last = m.index + tok.length;
+  }
+  if (last < text.length) nodes.push({ type: "text", text: text.slice(last) });
+  return nodes.filter((n) => n.text);
+}
+
+function mdToDoc(md) {
+  const content = [];
+  let list = null;
+  for (const raw of String(md ?? "").replace(/\r\n/g, "\n").split("\n")) {
+    const line = raw.trim();
+    const li = line.match(/^[-*•]\s+(.*)$/);
+    if (li) {
+      if (!list) { list = { type: "bulletList", content: [] }; content.push(list); }
+      list.content.push({ type: "listItem", content: [{ type: "paragraph", content: inlineToNodes(li[1]) }] });
+      continue;
+    }
+    list = null;
+    if (!line) continue;
+    const h = line.match(/^(#{1,3})\s+(.*)$/);
+    if (h) { content.push({ type: "heading", attrs: { level: Math.max(2, h[1].length) }, content: inlineToNodes(h[2]) }); continue; }
+    if (/^(-{3,}|\*{3,})$/.test(line)) { content.push({ type: "horizontalRule" }); continue; }
+    content.push({ type: "paragraph", content: inlineToNodes(line) });
+  }
+  return content.length ? { type: "doc", content } : {};
+}
+
+const docEmpty = (d) => !d || !Array.isArray(d.content) || d.content.length === 0;
+function appendDoc(oldDoc, newDoc) {
+  if (docEmpty(newDoc)) return oldDoc ?? {};
+  if (docEmpty(oldDoc)) return newDoc;
+  return { type: "doc", content: [...oldDoc.content, { type: "horizontalRule" }, ...newDoc.content] };
+}
+
+async function addTag(tx, projectId, entryId, name) {
+  const n = String(name).trim();
+  if (!n) return false;
+  let [t] = await tx`SELECT id FROM tags WHERE project_id = ${projectId} AND lower(name) = ${norm(n)}`;
+  if (!t) [t] = await tx`INSERT INTO tags (project_id, name) VALUES (${projectId}, ${n}) RETURNING id`;
+  const r = await tx`INSERT INTO entry_tags (entry_id, tag_id) VALUES (${entryId}, ${t.id}) ON CONFLICT DO NOTHING`;
+  return r.count > 0;
+}
+
+async function upsertAttr(tx, projectId, entryId, key, value) {
+  const s = String(value);
+  const num = typeof value === "number" ? value : /^-?\d+([.,]\d+)?$/.test(s.trim()) ? Number(s.trim().replace(",", ".")) : null;
+  await tx`INSERT INTO attributes (project_id, entry_id, key, value, value_num) VALUES (${projectId}, ${entryId}, ${key}, ${s}, ${num})
+           ON CONFLICT (entry_id, key) DO UPDATE SET value = EXCLUDED.value, value_num = EXCLUDED.value_num`;
+}
+
+const NEW_REL_TYPES_HINT = ["aliado_de", "inimigo_de", "pai_de", "mae_de", "casado_com", "governa", "pertence_a", "aparece_em"];
+
+async function loreImport(a) {
+  const mode = a.on_existing ?? "fill";
+  const report = {
+    modo: mode, simulacao: !!a.dry_run,
+    fichas: { criadas: [], atualizadas: [], sem_mudanca: [] },
+    relacoes_criadas: 0, hierarquia_criada: 0, eventos_criados: 0, tags_ligadas: 0, atributos: 0,
+    nao_resolvidos: [], avisos: [],
+  };
+  const touched = new Set();
+
+  try {
+    await sql.begin(async (tx) => {
+      await tx`SET LOCAL statement_timeout = 120000`;
+      const [proj] = await tx`SELECT id, user_id, name FROM projects WHERE id = ${a.project_id}`;
+      if (!proj) throw new Error("projeto não encontrado");
+      report.mundo = proj.name;
+
+      let [board] = await tx`SELECT id FROM boards WHERE project_id = ${proj.id} ORDER BY created_at LIMIT 1`;
+      if (!board) [board] = await tx`INSERT INTO boards (project_id, name) VALUES (${proj.id}, 'Main') RETURNING id`;
+      const nodes = await tx`SELECT id, entry_id FROM board_nodes WHERE board_id = ${board.id}`;
+      const nodeByEntry = new Map(nodes.filter((n) => n.entry_id).map((n) => [n.entry_id, n.id]));
+      let gridIdx = nodes.length;
+
+      const existing = await tx`SELECT id, title, type, summary, body, metadata, status, importance FROM entries WHERE project_id = ${proj.id}`;
+      const byTitle = new Map();
+      for (const e of existing) if (!byTitle.has(norm(e.title))) byTitle.set(norm(e.title), e);
+
+      // 1) fichas
+      const seen = new Set();
+      for (const it of a.entries ?? []) {
+        const key = norm(it.title);
+        if (seen.has(key)) { report.avisos.push(`ficha repetida no pedido, usei a primeira: "${it.title}"`); continue; }
+        seen.add(key);
+        const ex = byTitle.get(key);
+        const bodyDoc = it.body ? mdToDoc(it.body) : null;
+        let entryId;
+
+        if (!ex) {
+          const [row] = await tx`
+            INSERT INTO entries (user_id, project_id, type, title, summary, body, status, importance, metadata)
+            VALUES (${proj.user_id}, ${proj.id}, ${it.type}, ${it.title.trim()}, ${it.summary ?? null},
+                    ${tx.json(bodyDoc ?? {})}, ${it.status ?? a.default_status ?? "draft"}, ${it.importance ?? 0}, ${tx.json(it.metadata ?? {})})
+            RETURNING id, title, type, summary, body, metadata, status, importance`;
+          byTitle.set(key, row);
+          entryId = row.id;
+          report.fichas.criadas.push(`[${it.type}] ${row.title}`);
+          touched.add(entryId);
+        } else {
+          entryId = ex.id;
+          if (ex.type !== it.type) report.avisos.push(`"${ex.title}" já existe como ${ex.type}; mantive o tipo existente (pedido: ${it.type})`);
+          if (mode !== "skip") {
+            const set = {};
+            const fillOnly = mode === "fill" || mode === "append";
+            if (it.summary && (!fillOnly || !ex.summary)) set.summary = it.summary;
+            if (bodyDoc && !docEmpty(bodyDoc)) {
+              if (mode === "overwrite" || docEmpty(ex.body)) set.body = bodyDoc;
+              else if (mode === "append") set.body = appendDoc(ex.body, bodyDoc);
+            }
+            if (it.metadata) {
+              const md = { ...(ex.metadata ?? {}) };
+              let changed = false;
+              for (const [k, v] of Object.entries(it.metadata)) {
+                if (v == null || String(v).trim() === "") continue;
+                if (mode === "overwrite" || md[k] == null || String(md[k]).trim() === "") { if (md[k] !== v) { md[k] = v; changed = true; } }
+              }
+              if (changed) set.metadata = md;
+            }
+            if (it.status && (mode === "overwrite" || ex.status === "draft") && it.status !== ex.status) set.status = it.status;
+            if (it.importance != null && (mode === "overwrite" || !ex.importance) && it.importance !== ex.importance) set.importance = it.importance;
+            if (Object.keys(set).length) {
+              const ser = { ...set };
+              if (ser.body) ser.body = tx.json(ser.body);
+              if (ser.metadata) ser.metadata = tx.json(ser.metadata);
+              await tx`UPDATE entries SET ${tx(ser, ...Object.keys(ser))} WHERE id = ${entryId}`;
+              report.fichas.atualizadas.push(`${ex.title} (${Object.keys(set).join(", ")})`);
+              touched.add(entryId);
+            } else report.fichas.sem_mudanca.push(ex.title);
+          } else report.fichas.sem_mudanca.push(ex.title);
+        }
+
+        if (mode !== "skip" || !ex) {
+          for (const t of it.tags ?? []) if (await addTag(tx, proj.id, entryId, t)) report.tags_ligadas++;
+          for (const [k, v] of Object.entries(it.attributes ?? {})) { await upsertAttr(tx, proj.id, entryId, k, v); report.atributos++; }
+        }
+
+        if (!nodeByEntry.has(entryId)) {
+          const col = gridIdx % 5, row = Math.floor(gridIdx / 5);
+          const [n] = await tx`INSERT INTO board_nodes (project_id, board_id, entry_id, kind, x, y) VALUES (${proj.id}, ${board.id}, ${entryId}, 'card', ${60 + col * 240}, ${60 + row * 150}) RETURNING id`;
+          nodeByEntry.set(entryId, n.id);
+          gridIdx++;
+        }
+      }
+
+      const idOf = (title, ctx) => {
+        const e = byTitle.get(norm(title));
+        if (!e) report.nao_resolvidos.push(`${ctx}: ficha "${title}" não existe`);
+        return e?.id;
+      };
+
+      // 2) hierarquia
+      const addMembership = async (container, member, role, ctx) => {
+        const c = idOf(container, ctx), m = idOf(member, ctx);
+        if (!c || !m) return;
+        if (c === m) { report.avisos.push(`${ctx}: "${container}" não pode conter a si mesmo`); return; }
+        const r = await tx`INSERT INTO memberships (project_id, container_id, member_id, role) VALUES (${proj.id}, ${c}, ${m}, ${role ?? null}) ON CONFLICT DO NOTHING`;
+        report.hierarquia_criada += r.count;
+      };
+      for (const ms of a.memberships ?? []) await addMembership(ms.container, ms.member, ms.role, "hierarquia");
+
+      // 3) relações (+ seta no canvas, como o importador do app)
+      const edges = await tx`SELECT source_node_id, target_node_id, label FROM board_edges WHERE board_id = ${board.id}`;
+      const edgeKey = (s, t, l) => `${s}|${t}|${l}`;
+      const edgeSet = new Set(edges.map((e) => edgeKey(e.source_node_id, e.target_node_id, e.label)));
+      for (const rel of a.relationships ?? []) {
+        const type = String(rel.type).trim().toLowerCase().replace(/\s+/g, "_");
+        if (type === "contem" || type === "contém") { await addMembership(rel.source, rel.target, rel.label, "relação contem"); continue; }
+        const s = idOf(rel.source, "relação"), t = idOf(rel.target, "relação");
+        if (!s || !t) continue;
+        if (s === t) { report.avisos.push(`relação de "${rel.source}" com ela mesma ignorada`); continue; }
+        if (!NEW_REL_TYPES_HINT.includes(type)) report.avisos.push(`tipo de relação "${type}" não está no menu do app (aparece como texto)`);
+        const r = await tx`INSERT INTO relationships (project_id, source_id, target_id, type, label) VALUES (${proj.id}, ${s}, ${t}, ${type}, ${rel.label ?? null}) ON CONFLICT DO NOTHING RETURNING id`;
+        report.relacoes_criadas += r.length;
+        const sn = nodeByEntry.get(s), tn = nodeByEntry.get(t);
+        if (r.length && sn && tn && !edgeSet.has(edgeKey(sn, tn, type))) {
+          await tx`INSERT INTO board_edges (project_id, board_id, source_node_id, target_node_id, relationship_id, label) VALUES (${proj.id}, ${board.id}, ${sn}, ${tn}, ${r[0].id}, ${type})`;
+          edgeSet.add(edgeKey(sn, tn, type));
+        }
+      }
+
+      // 4) linha do tempo
+      for (const ev of a.timeline ?? []) {
+        const [dup] = await tx`SELECT id FROM timeline_events WHERE project_id = ${proj.id} AND lower(trim(title)) = ${norm(ev.title)} AND start_value = ${ev.year}`;
+        if (dup) { report.avisos.push(`evento "${ev.title}" (ano ${ev.year}) já existe`); continue; }
+        const main = ev.entry ? idOf(ev.entry, `evento "${ev.title}"`) : null;
+        const [row] = await tx`
+          INSERT INTO timeline_events (project_id, entry_id, title, description, start_value, end_value, end_struct, importance, color)
+          VALUES (${proj.id}, ${main ?? null}, ${ev.title}, ${ev.description ?? null}, ${ev.year}, ${ev.end_year ?? null},
+                  ${ev.end_year != null ? tx.json({}) : null}, ${ev.importance ?? 0}, ${ev.color ?? null}) RETURNING id`;
+        for (const p of ev.participants ?? []) {
+          const pid = idOf(p, `evento "${ev.title}"`);
+          if (pid && pid !== main) await tx`INSERT INTO timeline_event_entries (event_id, entry_id) VALUES (${row.id}, ${pid}) ON CONFLICT DO NOTHING`;
+        }
+        report.eventos_criados++;
+      }
+
+      if (a.dry_run) throw Object.assign(new Error("__dry_run__"), { dry: true });
+    });
+  } catch (e) {
+    if (!e?.dry) throw e;
+  }
+
+  // 5) embeddings (opcional, fora da transação)
+  if (a.embed && !a.dry_run && touched.size) {
+    if (!AI_KEY) report.avisos.push("embed pedido, mas OPENROUTER_API_KEY não está configurada no mcp");
+    else {
+      let n = 0;
+      for (const id of touched) {
+        const [r] = await sql`SELECT title, summary, body FROM entries WHERE id = ${id}`;
+        const text = r && entryText(r);
+        if (!text) continue;
+        try {
+          const e = await ai("/embeddings", { model: AI_MODELS.embed, input: text.slice(0, 8000) });
+          const vec = e.data?.[0]?.embedding;
+          if (vec?.length === 1536) { await sql`UPDATE entries SET embedding = ${"[" + vec.join(",") + "]"}::vector WHERE id = ${id}`; n++; }
+        } catch (err) { report.avisos.push(`embedding falhou em ${r.title}: ${String(err.message).slice(0, 120)}`); }
+      }
+      report.embeddings_gerados = n;
+    }
+  } else if (touched.size && !a.dry_run) {
+    report.dica = "Fichas sem embedding ainda não aparecem na busca semântica/IA do app. Rode ai_reembed_entries (usa poucos créditos do OpenRouter) quando quiser.";
+  }
+  return report;
+}
+
+const LORE_GUIDE = `# Como importar uma história para o Loregrid
+
+Fluxo recomendado
+1. app_list_projects → escolha o mundo (ou lore_create_project para um novo).
+2. lore_world_index(project_id) → veja as fichas que já existem e REUSE os mesmos títulos (a ligação é pelo título).
+3. Leia a história e monte UMA chamada lore_import com entries + relationships + memberships + timeline.
+   Para textos longos, divida em várias chamadas (ex.: por capítulo); fichas repetidas são reaproveitadas.
+4. Confira o relatório (criadas/atualizadas/não resolvidas/avisos). Use dry_run=true se quiser pré-visualizar.
+
+Tipos de ficha (type) e campos sugeridos em metadata
+- character (Personagem): raca, idade, ocupacao, aparencia, personalidade, objetivo
+- location (Local): tipo [cidade|vila|fortaleza|ruína|floresta|montanha|masmorra|outro], clima, populacao, geografia, pontos
+- region (Reino/Região): capital, governo, populacao, clima, extensao
+- faction (Facção): lider, sede, tamanho, objetivo, aliados, inimigos
+- item: tipo, raridade [comum|incomum|raro|lendário|único], poderes, dono, origem
+- magic_system (Sistema de Magia): fonte, custo, regras, limitacoes
+- species (Espécie): aparencia, habitat, comportamento, vida
+- creature (Criatura): habitat, dieta, tamanho, perigo [inofensivo|baixo|moderado|alto|letal], habilidades
+- deity (Divindade): dominio, simbolo, alinhamento, seguidores
+- religion (Religião): divindade, doutrina, rituais, hierarquia
+- event (Evento): ano, local, participantes, causa, consequencias
+- lore (Lenda/Saber): origem, veracidade [fato|lenda|boato|profecia], relevancia
+- language (Idioma): falantes, escrita, origem
+- scene (Cena): local, personagens, resumo, capitulo
+- chapter (Capítulo): numero, pov, resumo, cenas
+- note (Nota): sem campos
+Os campos de metadata são texto livre; use as chaves acima (sem acento) para aparecerem no formulário do app.
+
+Campos de cada ficha
+- title (obrigatório, o nome canônico), type (obrigatório), summary (1–3 frases),
+  body (Markdown simples: #/## títulos, listas com -, **negrito**, *itálico*; cada linha vira um parágrafo),
+  status (draft|canon|archived), importance (0–5), tags [lista], attributes {chave: valor} para dados extras.
+- Capítulos/cenas: coloque o texto da história no body (fiel ao original) e o resumo em summary.
+
+Relações (relationships: source → target, por título)
+- Tipos do menu do app: aliado_de, inimigo_de, pai_de, mae_de, casado_com, governa, pertence_a, aparece_em.
+- Outros tipos em snake_case são aceitos (ex.: mentor_de, rival_de, irmao_de, filho_de) e aparecem como texto.
+- "contem" vira hierarquia (igual a memberships).
+
+Hierarquia (memberships: container contém member)
+- Ex.: Reino contém Cidade; Facção contém Personagem (role: "líder"); Capítulo contém Cena.
+
+Linha do tempo (timeline)
+- year é um inteiro no calendário do mundo (negativo = antes da era). end_year opcional.
+- entry = ficha principal (ex.: o card do evento); participants = outras fichas envolvidas.
+
+Fichas já existentes (on_existing)
+- fill (padrão): só preenche campos vazios; acrescenta tags, atributos, relações.
+- append: igual a fill, mas acrescenta o body novo ao final do corpo existente.
+- overwrite: substitui os campos enviados. skip: não mexe na ficha (só liga relações).
+
+Boas práticas
+- Um título por entidade; apelidos/alcunhas vão no body ou em attributes (ex.: {"alcunha": "O Corvo"}).
+- Prefira status draft para material novo; marque canon só o que o autor confirmou.
+- Não invente: importe só o que está na história; dúvidas viram nota (type note).
+- A importação NÃO usa créditos de IA. Embeddings (busca semântica) são opcionais: embed=true ou ai_reembed_entries depois.
+`;
 
 // texto de uma entrada para embedding — mesma regra do app (backend/src/lib/embedding.ts).
 function textFromDoc(node) {
