@@ -426,9 +426,22 @@ function buildServer() {
     "Dispara um novo deploy do serviço loregrid no Easypanel (rebuild a partir do GitHub + restart de api, web e do próprio mcp). Leva ~1–3 min; esta conexão pode cair durante o restart.",
     {}, { readOnlyHint: false, destructiveHint: false, openWorldHint: false }, async () => {
       if (!DEPLOY_URL) throw new Error("EASYPANEL_DEPLOY_URL não configurada no ambiente do serviço");
-      let r = await fetchText(DEPLOY_URL, { method: "POST" }, 20000);
-      if (r.status === 404 || r.status === 405) r = await fetchText(DEPLOY_URL, { method: "GET" }, 20000);
-      if (!r.ok) throw new Error(`Easypanel respondeu ${r.status}: ${r.text.slice(0, 200)}`);
+      // o IP público do painel (porta 3000) não é alcançável de dentro dos containers; tenta também pela rede interna.
+      const path = new URL(DEPLOY_URL).pathname;
+      const candidates = [...new Set([`${env.EASYPANEL_INTERNAL_URL ?? "http://easypanel:3000"}${path}`, DEPLOY_URL, ...(env.EASYPANEL_PUBLIC_URL ? [`${env.EASYPANEL_PUBLIC_URL.replace(/\/+$/, "")}${path}`] : [])])];
+      let r, lastErr;
+      for (const url of candidates) {
+        try {
+          r = await fetchText(url, { method: "POST" }, 8000);
+          if (r.status === 404 || r.status === 405) r = await fetchText(url, { method: "GET" }, 8000);
+          if (r.ok) break;
+          lastErr = `${r.status} ${r.text.slice(0, 120)}`;
+        } catch (e) {
+          lastErr = e?.cause?.code ?? e?.name ?? String(e);
+          r = undefined;
+        }
+      }
+      if (!r?.ok) throw new Error(`não consegui disparar o deploy (${lastErr})`);
       return ok({ disparado: true, status: r.status, resposta: r.text.slice(0, 200), dica: "Acompanhe com containers_status e container_logs em 1–3 minutos." });
     });
 
