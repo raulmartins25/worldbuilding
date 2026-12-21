@@ -18,11 +18,16 @@ const GROUPS: { key: Agent["group"]; title: string; hint: string }[] = [
 type AgentPatch = { model?: string | null; temperature?: number | null; enabled?: boolean; instructions?: string };
 
 const PHASE_LABEL: Record<number, string> = { 2: "entra na fase 2 (IA na seleção)", 3: "entra na fase 3 (Sala de Revisão)", 4: "entra na fase 4 (próximo capítulo)" };
+const ACTIVE_PHASE = 2; // fases já publicadas: agentes dessas fases estão em uso
+const WHERE_ACTIVE: Record<string, string> = { selection: "em uso no Manuscrito (selecione um trecho)" };
+
+interface Usage { agent_key: string; calls: number; failures: number; cost_usd: number; }
+const usd = (v: number) => `US$ ${v < 0.01 && v > 0 ? v.toFixed(4).replace(".", ",") : v.toFixed(2).replace(".", ",")}`;
 
 const price = (m?: ModelInfo) => (m ? `US$ ${m.price[0].toLocaleString("pt-BR")} / ${m.price[1].toLocaleString("pt-BR")} por 1M tokens` : "preço conforme o OpenRouter");
 const creativity = (t: number) => (t <= 0.25 ? "preciso" : t <= 0.55 ? "equilibrado" : t <= 0.9 ? "criativo" : "bem solto");
 
-function AgentCard({ a, models, onChange }: { a: Agent; models: Map<string, ModelInfo>; onChange: (key: string, patch: AgentPatch) => Promise<void> }) {
+function AgentCard({ a, models, usage, onChange }: { a: Agent; models: Map<string, ModelInfo>; usage?: Usage; onChange: (key: string, patch: AgentPatch) => Promise<void> }) {
   const [open, setOpen] = useState(false);
   const [custom, setCustom] = useState(!models.has(a.model));
   const [customId, setCustomId] = useState(models.has(a.model) ? "" : a.model);
@@ -37,9 +42,16 @@ function AgentCard({ a, models, onChange }: { a: Agent; models: Map<string, Mode
     <div className={`agent-card${a.enabled ? "" : " off"}`}>
       <div className="agent-head">
         <div className="agent-name grow">{a.name} {saved && <IconCheck size={14} color="var(--success)" />}</div>
-        <span className="agent-phase">{PHASE_LABEL[a.phase] ?? ""}</span>
+        {a.phase <= ACTIVE_PHASE
+          ? <span className="agent-phase active">ativo</span>
+          : <span className="agent-phase">{PHASE_LABEL[a.phase] ?? ""}</span>}
       </div>
       <div className="agent-desc muted">{a.description}</div>
+      {a.phase <= ACTIVE_PHASE && (
+        <div className="agent-usage muted">
+          {WHERE_ACTIVE[a.key] ?? ""}{usage ? ` · últimos 30 dias: ${usage.calls} ${usage.calls === 1 ? "uso" : "usos"}, ${usd(usage.cost_usd)}${usage.failures ? ` (${usage.failures} com erro)` : ""}` : ""}
+        </div>
+      )}
 
       {a.presets.length > 0 && (
         <div className="agent-presets">
@@ -105,12 +117,15 @@ export function AgentsView({ projectId }: { projectId: string }) {
   const [guideSaved, setGuideSaved] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const lastGuide = useRef("");
+  const [usage, setUsage] = useState<{ totalUsd: number; byAgent: Usage[] } | null>(null);
 
   async function load() {
     const r = await api.get<{ agents: Agent[]; models: ModelInfo[]; styleGuide: string }>(`/projects/${projectId}/agents`);
     setAgents(r.agents); setModels(r.models); setGuide(r.styleGuide); lastGuide.current = r.styleGuide;
   }
   useEffect(() => { load().catch((e) => setErr(String(e?.message ?? e))); }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { api.get<{ totalUsd: number; byAgent: Usage[] }>(`/projects/${projectId}/ai-usage`).then(setUsage).catch(() => setUsage(null)); }, [projectId]);
+  const usageMap = useMemo(() => new Map((usage?.byAgent ?? []).map((u) => [u.agent_key, u])), [usage]);
 
   const modelMap = useMemo(() => new Map(models.map((m) => [m.id, m])), [models]);
 
@@ -134,6 +149,7 @@ export function AgentsView({ projectId }: { projectId: string }) {
         <h2><IconRobot size={22} /> Agentes e modelos</h2>
         <p className="muted">Cada agente cuida de uma parte do trabalho e usa o modelo de IA mais indicado para ela (via OpenRouter).
           Os padrões já vêm escolhidos por qualidade; troque quando quiser. Os agentes entram em operação conforme as próximas fases ficam prontas.</p>
+        {usage && <p className="agents-spend">Gasto com os agentes neste mundo nos últimos 30 dias: <b>{usd(usage.totalUsd)}</b></p>}
         {err && <div className="agents-err">{err}</div>}
 
         <section className="agents-guide">
@@ -150,7 +166,7 @@ export function AgentsView({ projectId }: { projectId: string }) {
             <h3>{g.title}</h3>
             <p className="muted">{g.hint}</p>
             <div className="agents-grid">
-              {agents.filter((a) => a.group === g.key).map((a) => <AgentCard key={`${a.key}:${a.model}`} a={a} models={modelMap} onChange={change} />)}
+              {agents.filter((a) => a.group === g.key).map((a) => <AgentCard key={`${a.key}:${a.model}`} a={a} models={modelMap} usage={usageMap.get(a.key)} onChange={change} />)}
             </div>
           </section>
         ))}

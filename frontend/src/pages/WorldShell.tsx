@@ -178,14 +178,14 @@ export function WorldShell() {
           )}
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: showDock ? "224px 1fr" : "1fr", flex: 1, minHeight: 0 }}>
+        <div style={{ display: "grid", gridTemplateColumns: showDock ? "224px 1fr" : "1fr", gridTemplateRows: area === "manuscrito" ? "minmax(0, 1fr)" : undefined, flex: 1, minHeight: 0 }}>
           {showDock && (
             <aside style={{ background: "var(--panel)", borderRight: "1px solid var(--border)", padding: "10px 12px", display: "flex", flexDirection: "column", minHeight: 0 }}>
               {sidebarInner}
             </aside>
           )}
 
-          <main style={{ minWidth: 0, position: "relative", display: "flex", flexDirection: "column" }}>
+          <main style={{ minWidth: 0, minHeight: area === "manuscrito" ? 0 : undefined, position: "relative", display: "flex", flexDirection: "column" }}>
             <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
               <ErrorBoundary key={area === "manuscrito" ? "manuscrito" : onIndex ? `index:${lens}` : location.pathname}>
                 <Routes>
