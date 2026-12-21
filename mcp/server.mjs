@@ -576,7 +576,7 @@ function buildServer() {
     { project_id: z.string().uuid() }, RO, async ({ project_id }) => {
       const [p] = await sql`SELECT p.id, p.name, u.email AS dono FROM projects p JOIN users u ON u.id = p.user_id WHERE p.id = ${project_id}`;
       if (!p) throw new Error("projeto não encontrado");
-      const ents = await sql`SELECT id, type, title, status, left(coalesce(summary, ''), 160) AS resumo FROM entries WHERE project_id = ${project_id} ORDER BY type, title`;
+      const ents = await sql`SELECT id, type, title, aliases AS apelidos, status, left(coalesce(summary, ''), 160) AS resumo FROM entries WHERE project_id = ${project_id} ORDER BY type, title`;
       const tree = await sql`SELECT c.title AS contem, m.title AS membro, ms.role FROM memberships ms JOIN entries c ON c.id = ms.container_id JOIN entries m ON m.id = ms.member_id WHERE ms.project_id = ${project_id}`;
       const rels = await sql`SELECT count(*)::int AS n FROM relationships WHERE project_id = ${project_id}`;
       const evs = await sql`SELECT title, start_value AS ano, end_value AS ano_fim FROM timeline_events WHERE project_id = ${project_id} ORDER BY start_value`;
@@ -596,6 +596,7 @@ function buildServer() {
         status: z.enum(["draft", "canon", "archived"]).optional(),
         importance: z.number().int().min(0).max(5).optional(),
         metadata: z.record(z.any()).optional().describe("campos do tipo (veja lore_guide), ex.: {raca, idade, ocupacao}"),
+        aliases: z.array(z.string()).optional().describe("apelidos/outros nomes (o Manuscrito reconhece esses nomes no texto)"),
         tags: z.array(z.string()).optional(),
         attributes: z.record(z.union([z.string(), z.number()])).optional().describe("atributos livres chave→valor, ex.: {altura: '1,80 m'}"),
       })).optional(),
@@ -644,6 +645,8 @@ function buildServer() {
       status: z.enum(["draft", "canon", "archived"]).optional(),
       importance: z.number().int().min(0).max(5).optional(),
       metadata: z.record(z.any()).optional().describe("chaves mescladas; valor null remove a chave"),
+      add_aliases: z.array(z.string()).optional().describe("apelidos a acrescentar"),
+      remove_aliases: z.array(z.string()).optional(),
       add_tags: z.array(z.string()).optional(),
       remove_tags: z.array(z.string()).optional(),
       attributes: z.record(z.union([z.string(), z.number(), z.null()])).optional().describe("null remove o atributo"),
@@ -661,6 +664,10 @@ function buildServer() {
         if (a.status) set.status = a.status;
         if (a.importance !== undefined) set.importance = a.importance;
         if (a.body !== undefined) set.body = a.body_mode === "append" ? appendDoc(e.body, mdToDoc(a.body)) : mdToDoc(a.body);
+        if (a.add_aliases?.length || a.remove_aliases?.length) {
+          const drop = new Set((a.remove_aliases ?? []).map(norm));
+          set.aliases = cleanAliases([...(e.aliases ?? []), ...(a.add_aliases ?? [])].filter((x) => !drop.has(norm(x))), set.title ?? e.title);
+        }
         if (a.metadata) {
           const md = { ...(e.metadata ?? {}) };
           for (const [k, v] of Object.entries(a.metadata)) if (v === null) delete md[k]; else md[k] = v;
@@ -691,6 +698,55 @@ function buildServer() {
       return ok({ apagadas: rows.length, fichas: rows.map((r) => r.title) });
     });
 
+  // ══ Manuscrito (livros → partes → capítulos → cenas) ══
+  tool("manuscript_outline", "Estrutura do manuscrito",
+    "Mostra os livros e a árvore de partes, capítulos e cenas de um mundo (id, título, status, palavras, resumo). Use antes de gravar ou ler capítulos.",
+    { project_id: z.string().uuid() }, RO, async ({ project_id }) => {
+      await initManuscript(project_id);
+      const books = await sql`SELECT id, title FROM books WHERE project_id = ${project_id} ORDER BY position, created_at`;
+      const nodes = await sql`SELECT id, book_id, parent_id, kind, title, status, word_count, left(coalesce(summary, ''), 200) AS summary, position FROM manuscript_nodes WHERE project_id = ${project_id} ORDER BY position, created_at`;
+      const tree = (bookId, parentId) => nodes.filter((n) => n.book_id === bookId && n.parent_id === parentId)
+        .map((n) => ({ id: n.id, tipo: { part: "parte", chapter: "capítulo", scene: "cena" }[n.kind], titulo: n.title, status: n.status, palavras: n.word_count, ...(n.summary ? { resumo: n.summary } : {}), ...(nodes.some((c) => c.parent_id === n.id) ? { dentro: tree(bookId, n.id) } : {}) }));
+      return ok(books.map((b) => ({ livro: b.title, id: b.id, conteudo: tree(b.id, null) })));
+    });
+
+  tool("manuscript_read", "Ler capítulo/cena",
+    "Lê o texto de um capítulo, cena ou parte do manuscrito (em Markdown), com resumo, status, ponto de vista, local, data no mundo e notas.",
+    { node_id: z.string().uuid(), include_children: z.boolean().optional().describe("capítulo: incluir também o texto das cenas dentro dele") },
+    RO, async ({ node_id, include_children }) => {
+      const [n] = await sql`
+        SELECT n.*, pov.title AS pov, loc.title AS local, b.title AS livro
+        FROM manuscript_nodes n JOIN books b ON b.id = n.book_id
+        LEFT JOIN entries pov ON pov.id = n.pov_entry_id LEFT JOIN entries loc ON loc.id = n.location_entry_id
+        WHERE n.id = ${node_id}`;
+      if (!n) throw new Error("capítulo/cena não encontrado");
+      let texto = docToMarkdown(n.body);
+      if (include_children) {
+        const kids = await sql`SELECT title, body FROM manuscript_nodes WHERE parent_id = ${node_id} ORDER BY position, created_at`;
+        for (const k of kids) texto += `\n\n## ${k.title}\n\n${docToMarkdown(k.body)}`;
+      }
+      return ok(`# ${n.title}\n_${n.livro} · ${{ part: "parte", chapter: "capítulo", scene: "cena" }[n.kind]} · ${n.status} · ${n.word_count} palavras${n.pov ? ` · POV: ${n.pov}` : ""}${n.local ? ` · local: ${n.local}` : ""}${n.story_time ? ` · quando: ${n.story_time}` : ""}_\n${n.summary ? `\n**Resumo:** ${n.summary}\n` : ""}${n.notes ? `\n**Notas do autor:** ${n.notes}\n` : ""}\n---\n\n${texto || "(sem texto)"}`);
+    });
+
+  tool("manuscript_write", "Gravar capítulo/cena no manuscrito",
+    "Cria ou atualiza um capítulo (ou uma cena dentro de um capítulo) no Manuscrito, localizando livro/parte/capítulo pelo TÍTULO e criando o que faltar. O texto vai em Markdown simples (cada linha vira parágrafo; diálogos com travessão). Ao substituir um texto existente, a versão anterior fica guardada no histórico. Use isto para capítulos e cenas — não lore_import.",
+    {
+      project_id: z.string().uuid(),
+      book: z.string().optional().describe("título do livro (padrão: o primeiro; cria se não existir)"),
+      part: z.string().optional().describe("título da parte (opcional)"),
+      chapter: z.string().min(1).describe("título do capítulo, ex.: 'Capítulo 3 — O porto'"),
+      scene: z.string().optional().describe("título da cena dentro do capítulo (opcional)"),
+      body: z.string().optional().describe("texto em Markdown simples"),
+      mode: z.enum(["replace", "append", "keep"]).optional().describe("se já houver texto: replace (padrão) substitui; append acrescenta ao final; keep não mexe no texto"),
+      summary: z.string().optional(),
+      status: z.enum(["idea", "draft", "revision", "final"]).optional(),
+      pov: z.string().optional().describe("título da ficha do personagem do ponto de vista"),
+      location: z.string().optional().describe("título da ficha do local"),
+      story_time: z.string().optional().describe("quando acontece, no calendário do mundo"),
+      notes: z.string().optional(),
+    },
+    WRITE, async (a) => ok(await manuscriptWrite(a)));
+
   return server;
 }
 
@@ -702,6 +758,12 @@ const ENTRY_TYPES = [
 ];
 
 const norm = (s) => String(s ?? "").trim().toLowerCase();
+const cleanAliases = (list, title) => {
+  const seen = new Set([norm(title)]);
+  const out = [];
+  for (const x of list ?? []) { const v = String(x).trim().replace(/\s+/g, " "); if (v && !seen.has(norm(v))) { seen.add(norm(v)); out.push(v); } }
+  return out.slice(0, 50);
+};
 
 function slugify(name) {
   return (
@@ -745,6 +807,7 @@ function mdToDoc(md) {
   let list = null;
   for (const raw of String(md ?? "").replace(/\r\n/g, "\n").split("\n")) {
     const line = raw.trim();
+    if (/^(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:—\s*){3,}|#{3,}\s*)$/.test(line) && !/^#{3,}\s+\S/.test(line)) { list = null; content.push({ type: "horizontalRule" }); continue; }
     const li = line.match(/^[-*•]\s+(.*)$/);
     if (li) {
       if (!list) { list = { type: "bulletList", content: [] }; content.push(list); }
@@ -755,7 +818,6 @@ function mdToDoc(md) {
     if (!line) continue;
     const h = line.match(/^(#{1,3})\s+(.*)$/);
     if (h) { content.push({ type: "heading", attrs: { level: Math.max(2, h[1].length) }, content: inlineToNodes(h[2]) }); continue; }
-    if (/^(-{3,}|\*{3,})$/.test(line)) { content.push({ type: "horizontalRule" }); continue; }
     content.push({ type: "paragraph", content: inlineToNodes(line) });
   }
   return content.length ? { type: "doc", content } : {};
@@ -809,7 +871,7 @@ async function loreImport(a) {
       const nodeByEntry = new Map(nodes.filter((n) => n.entry_id).map((n) => [n.entry_id, n.id]));
       let gridIdx = nodes.length;
 
-      const existing = await tx`SELECT id, title, type, summary, body, metadata, status, importance FROM entries WHERE project_id = ${proj.id}`;
+      const existing = await tx`SELECT id, title, type, summary, body, metadata, status, importance, aliases FROM entries WHERE project_id = ${proj.id}`;
       const byTitle = new Map();
       for (const e of existing) if (!byTitle.has(norm(e.title))) byTitle.set(norm(e.title), e);
 
@@ -825,10 +887,11 @@ async function loreImport(a) {
 
         if (!ex) {
           const [row] = await tx`
-            INSERT INTO entries (user_id, project_id, type, title, summary, body, status, importance, metadata)
+            INSERT INTO entries (user_id, project_id, type, title, summary, body, status, importance, metadata, aliases)
             VALUES (${proj.user_id}, ${proj.id}, ${it.type}, ${it.title.trim()}, ${it.summary ?? null},
-                    ${tx.json(bodyDoc ?? {})}, ${it.status ?? a.default_status ?? "draft"}, ${it.importance ?? 0}, ${tx.json(it.metadata ?? {})})
-            RETURNING id, title, type, summary, body, metadata, status, importance`;
+                    ${tx.json(bodyDoc ?? {})}, ${it.status ?? a.default_status ?? "draft"}, ${it.importance ?? 0}, ${tx.json(it.metadata ?? {})},
+                    ${cleanAliases(it.aliases, it.title)})
+            RETURNING id, title, type, summary, body, metadata, status, importance, aliases`;
           byTitle.set(key, row);
           entryId = row.id;
           report.fichas.criadas.push(`[${it.type}] ${row.title}`);
@@ -855,6 +918,10 @@ async function loreImport(a) {
             }
             if (it.status && (mode === "overwrite" || ex.status === "draft") && it.status !== ex.status) set.status = it.status;
             if (it.importance != null && (mode === "overwrite" || !ex.importance) && it.importance !== ex.importance) set.importance = it.importance;
+            if (it.aliases?.length) {
+              const merged = cleanAliases([...(ex.aliases ?? []), ...it.aliases], ex.title);
+              if (merged.length !== (ex.aliases ?? []).length) set.aliases = merged;
+            }
             if (Object.keys(set).length) {
               const ser = { ...set };
               if (ser.body) ser.body = tx.json(ser.body);
@@ -960,6 +1027,140 @@ async function loreImport(a) {
   return report;
 }
 
+// ══ Manuscrito: helpers ═════════════════════════════════════════════════
+const countWords = (t) => (String(t ?? "").match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) ?? []).length;
+const INLINE_BLOCKS = new Set(["paragraph", "heading", "codeBlock"]);
+function docText(node) {
+  if (!node || typeof node !== "object") return "";
+  if (typeof node.text === "string") return node.text;
+  if (node.type === "hardBreak") return "\n";
+  if (!Array.isArray(node.content)) return "";
+  const kids = node.content.map(docText);
+  return INLINE_BLOCKS.has(node.type) ? kids.join("") : kids.filter(Boolean).join("\n");
+}
+function inlineMd(nodes) {
+  return (nodes ?? []).map((n) => {
+    if (n.type === "hardBreak") return "\n";
+    let t = n.text ?? "";
+    const marks = (n.marks ?? []).map((m) => m.type);
+    if (marks.includes("bold")) t = `**${t}**`;
+    if (marks.includes("italic")) t = `*${t}*`;
+    return t;
+  }).join("");
+}
+function docToMarkdown(doc) {
+  if (!doc || !Array.isArray(doc.content)) return "";
+  const out = [];
+  for (const b of doc.content) {
+    if (b.type === "heading") out.push(`${"#".repeat(Math.min(3, b.attrs?.level ?? 2))} ${inlineMd(b.content)}`);
+    else if (b.type === "horizontalRule") out.push("* * *");
+    else if (b.type === "bulletList" || b.type === "orderedList") (b.content ?? []).forEach((li, i) => out.push(`${b.type === "orderedList" ? `${i + 1}.` : "-"} ${docText(li).replace(/\n/g, " ")}`));
+    else if (b.type === "blockquote") out.push(docText(b).split("\n").map((l) => `> ${l}`).join("\n"));
+    else out.push(inlineMd(b.content));
+  }
+  return out.join("\n\n");
+}
+
+// mesma regra do app: na 1ª vez cria "Livro 1" e traz os capítulos/cenas que eram fichas
+async function initManuscript(projectId) {
+  await sql.begin(async (tx) => {
+    const [p] = await tx`SELECT manuscript_initialized FROM projects WHERE id = ${projectId} FOR UPDATE`;
+    if (!p) throw new Error("projeto não encontrado");
+    if (p.manuscript_initialized) return;
+    const [book] = await tx`INSERT INTO books (project_id, title) VALUES (${projectId}, 'Livro 1') RETURNING id`;
+    const chapters = await tx`SELECT id, title, summary, body FROM entries WHERE project_id = ${projectId} AND type = 'chapter'
+      ORDER BY NULLIF(regexp_replace(coalesce(metadata->>'numero', ''), '\\D', '', 'g'), '')::int NULLS LAST, created_at`;
+    const byEntry = new Map();
+    let pos = 0;
+    for (const c of chapters) {
+      const t = docText(c.body);
+      const [n] = await tx`INSERT INTO manuscript_nodes (project_id, book_id, kind, title, position, summary, body, body_text, word_count, legacy_entry_id)
+        VALUES (${projectId}, ${book.id}, 'chapter', ${c.title}, ${pos++}, ${c.summary}, ${tx.json(c.body ?? {})}, ${t}, ${countWords(t)}, ${c.id}) RETURNING id`;
+      byEntry.set(c.id, n.id);
+    }
+    const scenes = await tx`SELECT e.id, e.title, e.summary, e.body,
+      (SELECT m.container_id FROM memberships m JOIN entries c ON c.id = m.container_id WHERE m.member_id = e.id AND c.type = 'chapter' LIMIT 1) AS ch
+      FROM entries e WHERE e.project_id = ${projectId} AND e.type = 'scene' ORDER BY e.created_at`;
+    let loose = null;
+    const sp = new Map();
+    for (const s of scenes) {
+      let parent = s.ch ? byEntry.get(s.ch) ?? null : null;
+      if (!parent) {
+        if (!loose) { const [n] = await tx`INSERT INTO manuscript_nodes (project_id, book_id, kind, title, position) VALUES (${projectId}, ${book.id}, 'chapter', 'Cenas avulsas', ${pos++}) RETURNING id`; loose = n.id; }
+        parent = loose;
+      }
+      const i = sp.get(parent) ?? 0; sp.set(parent, i + 1);
+      const t = docText(s.body);
+      await tx`INSERT INTO manuscript_nodes (project_id, book_id, parent_id, kind, title, position, summary, body, body_text, word_count, legacy_entry_id)
+        VALUES (${projectId}, ${book.id}, ${parent}, 'scene', ${s.title}, ${i}, ${s.summary}, ${tx.json(s.body ?? {})}, ${t}, ${countWords(t)}, ${s.id})`;
+    }
+    await tx`UPDATE projects SET manuscript_initialized = true WHERE id = ${projectId}`;
+  });
+}
+
+async function manuscriptWrite(a) {
+  await initManuscript(a.project_id);
+  const report = { criados: [], atualizado: null, avisos: [] };
+  await sql.begin(async (tx) => {
+    // livro
+    let book;
+    if (a.book) [book] = await tx`SELECT id, title FROM books WHERE project_id = ${a.project_id} AND lower(trim(title)) = ${norm(a.book)} LIMIT 1`;
+    else [book] = await tx`SELECT id, title FROM books WHERE project_id = ${a.project_id} ORDER BY position, created_at LIMIT 1`;
+    if (!book) {
+      const [{ next }] = await tx`SELECT coalesce(max(position) + 1, 0) AS next FROM books WHERE project_id = ${a.project_id}`;
+      [book] = await tx`INSERT INTO books (project_id, title, position) VALUES (${a.project_id}, ${a.book ?? "Livro 1"}, ${next}) RETURNING id, title`;
+      report.criados.push(`livro "${book.title}"`);
+    }
+    const findOrCreate = async (kind, title, parentId) => {
+      const [hit] = parentId
+        ? await tx`SELECT id, body FROM manuscript_nodes WHERE parent_id = ${parentId} AND kind = ${kind} AND lower(trim(title)) = ${norm(title)} LIMIT 1`
+        : await tx`SELECT id, body FROM manuscript_nodes WHERE book_id = ${book.id} AND parent_id IS NULL AND kind = ${kind} AND lower(trim(title)) = ${norm(title)} LIMIT 1`;
+      if (hit) return { ...hit, created: false };
+      // capítulo pode já existir em outro lugar do livro (ex.: fora da parte) — reaproveita em vez de duplicar
+      if (kind === "chapter") {
+        const [elsewhere] = await tx`SELECT id, body FROM manuscript_nodes WHERE book_id = ${book.id} AND kind = 'chapter' AND lower(trim(title)) = ${norm(title)} LIMIT 1`;
+        if (elsewhere) { report.avisos.push(`capítulo "${title}" já existia em outro ponto do livro; usei o existente`); return { ...elsewhere, created: false }; }
+      }
+      const [{ next }] = parentId
+        ? await tx`SELECT coalesce(max(position) + 1, 0) AS next FROM manuscript_nodes WHERE parent_id = ${parentId}`
+        : await tx`SELECT coalesce(max(position) + 1, 0) AS next FROM manuscript_nodes WHERE book_id = ${book.id} AND parent_id IS NULL`;
+      const [n] = await tx`INSERT INTO manuscript_nodes (project_id, book_id, parent_id, kind, title, position) VALUES (${a.project_id}, ${book.id}, ${parentId}, ${kind}, ${title.trim()}, ${next}) RETURNING id, body`;
+      report.criados.push(`${{ part: "parte", chapter: "capítulo", scene: "cena" }[kind]} "${title.trim()}"`);
+      return { ...n, created: true };
+    };
+    const part = a.part ? await findOrCreate("part", a.part, null) : null;
+    const chapter = await findOrCreate("chapter", a.chapter, part?.id ?? null);
+    const target = a.scene ? await findOrCreate("scene", a.scene, chapter.id) : chapter;
+
+    const set = {};
+    if (a.body !== undefined && (a.mode ?? "replace") !== "keep") {
+      const incoming = mdToDoc(a.body);
+      const hadText = !docEmpty(target.body) && docText(target.body).trim();
+      const doc = a.mode === "append" ? appendDoc(target.body, incoming) : incoming;
+      if (hadText && a.mode !== "append") {
+        await tx`INSERT INTO manuscript_versions (node_id, body, word_count, label, auto) VALUES (${target.id}, ${tx.json(target.body)}, ${countWords(docText(target.body))}, 'antes de gravar pelo Claude', false)`;
+        report.avisos.push("o texto anterior foi guardado no histórico de versões");
+      }
+      const t = docText(doc);
+      set.body = tx.json(doc); set.body_text = t; set.word_count = countWords(t);
+    }
+    if (a.summary !== undefined) set.summary = a.summary;
+    if (a.status) set.status = a.status;
+    if (a.story_time !== undefined) set.story_time = a.story_time;
+    if (a.notes !== undefined) set.notes = a.notes;
+    for (const [field, col] of [["pov", "pov_entry_id"], ["location", "location_entry_id"]]) {
+      if (!a[field]) continue;
+      const [e] = await tx`SELECT id FROM entries WHERE project_id = ${a.project_id} AND (lower(trim(title)) = ${norm(a[field])} OR ${norm(a[field])} = ANY (SELECT lower(x) FROM unnest(aliases) x)) LIMIT 1`;
+      if (e) set[col] = e.id; else report.avisos.push(`ficha "${a[field]}" não encontrada para ${field === "pov" ? "ponto de vista" : "local"}`);
+    }
+    if (Object.keys(set).length) await tx`UPDATE manuscript_nodes SET ${tx(set, ...Object.keys(set))} WHERE id = ${target.id}`;
+    const [n] = await tx`SELECT id, title, kind, word_count FROM manuscript_nodes WHERE id = ${target.id}`;
+    report.atualizado = { id: n.id, titulo: n.title, tipo: { part: "parte", chapter: "capítulo", scene: "cena" }[n.kind], palavras: n.word_count };
+    report.livro = book.title;
+  });
+  return report;
+}
+
 const LORE_GUIDE = `# Como importar uma história para o Loregrid
 
 Fluxo recomendado
@@ -967,7 +1168,11 @@ Fluxo recomendado
 2. lore_world_index(project_id) → veja as fichas que já existem e REUSE os mesmos títulos (a ligação é pelo título).
 3. Leia a história e monte UMA chamada lore_import com entries + relationships + memberships + timeline.
    Para textos longos, divida em várias chamadas (ex.: por capítulo); fichas repetidas são reaproveitadas.
-4. Confira o relatório (criadas/atualizadas/não resolvidas/avisos). Use dry_run=true se quiser pré-visualizar.
+   Inclua os apelidos de cada ficha em "aliases" (ex.: Aldric → ["O Corvo", "Al"]): o Manuscrito sublinha esses nomes no texto.
+4. O TEXTO da história (capítulos e cenas) vai para o Manuscrito com manuscript_write — um capítulo por chamada,
+   fiel ao original, com resumo, ponto de vista (pov), local e quando. NÃO crie fichas do tipo chapter/scene.
+   Veja a estrutura antes com manuscript_outline para não duplicar capítulos.
+5. Confira os relatórios (criadas/atualizadas/não resolvidas/avisos). Use dry_run=true no lore_import se quiser pré-visualizar.
 
 Tipos de ficha (type) e campos sugeridos em metadata
 - character (Personagem): raca, idade, ocupacao, aparencia, personalidade, objetivo
@@ -983,8 +1188,7 @@ Tipos de ficha (type) e campos sugeridos em metadata
 - event (Evento): ano, local, participantes, causa, consequencias
 - lore (Lenda/Saber): origem, veracidade [fato|lenda|boato|profecia], relevancia
 - language (Idioma): falantes, escrita, origem
-- scene (Cena): local, personagens, resumo, capitulo
-- chapter (Capítulo): numero, pov, resumo, cenas
+- (capítulos e cenas NÃO são fichas: vão para o Manuscrito via manuscript_write)
 - note (Nota): sem campos
 Os campos de metadata são texto livre; use as chaves acima (sem acento) para aparecerem no formulário do app.
 
@@ -992,7 +1196,7 @@ Campos de cada ficha
 - title (obrigatório, o nome canônico), type (obrigatório), summary (1–3 frases),
   body (Markdown simples: #/## títulos, listas com -, **negrito**, *itálico*; cada linha vira um parágrafo),
   status (draft|canon|archived), importance (0–5), tags [lista], attributes {chave: valor} para dados extras.
-- Capítulos/cenas: coloque o texto da história no body (fiel ao original) e o resumo em summary.
+- aliases: apelidos, títulos e formas curtas do nome (ex.: "Al", "O Corvo", "a Rainha Vermelha").
 
 Relações (relationships: source → target, por título)
 - Tipos do menu do app: aliado_de, inimigo_de, pai_de, mae_de, casado_com, governa, pertence_a, aparece_em.
@@ -1012,7 +1216,7 @@ Fichas já existentes (on_existing)
 - overwrite: substitui os campos enviados. skip: não mexe na ficha (só liga relações).
 
 Boas práticas
-- Um título por entidade; apelidos/alcunhas vão no body ou em attributes (ex.: {"alcunha": "O Corvo"}).
+- Um título por entidade (o nome mais completo); apelidos e alcunhas vão em aliases.
 - Prefira status draft para material novo; marque canon só o que o autor confirmou.
 - Não invente: importe só o que está na história; dúvidas viram nota (type note).
 - A importação NÃO usa créditos de IA. Embeddings (busca semântica) são opcionais: embed=true ou ai_reembed_entries depois.
