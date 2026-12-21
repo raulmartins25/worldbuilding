@@ -21,6 +21,7 @@ const createBody = z.object({
   importance: z.number().int().min(0).max(5).optional(),
   status: z.enum(["draft", "canon", "archived"]).optional(),
   metadata: z.record(z.any()).optional(),
+  aliases: z.array(z.string().trim().min(1).max(120)).max(50).optional(),
 });
 
 const updateBody = createBody.partial().omit({ type: true }).extend({
@@ -67,10 +68,25 @@ export async function entryRoutes(app: FastifyInstance) {
         importance: body.importance ?? 0,
         status: body.status ?? "draft",
         metadata: body.metadata ?? {},
+        aliases: body.aliases ?? [],
       })
       .returning();
     void embedEntry(entry.id).catch(() => {});
     return reply.code(201).send({ entry });
+  });
+
+  // índice leve de nomes (título + apelidos) para o reconhecimento automático no manuscrito
+  app.get("/projects/:pid/entries/index", async (req) => {
+    const { pid } = req.params as { pid: string };
+    await requireProject(req.user.sub, pid);
+    const rows = await db
+      .select({
+        id: entries.id, title: entries.title, type: entries.type, aliases: entries.aliases,
+        summary: entries.summary, status: entries.status, importance: entries.importance, metadata: entries.metadata,
+      })
+      .from(entries)
+      .where(eq(entries.projectId, pid));
+    return { entries: rows };
   });
 
   // busca híbrida (fulltext agora; vetorial/RAG entra quando a IA chegar)
