@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "../db";
 import { entries, relationships, memberships, attributes, aiChecks, maps, boards, boardNodes, boardEdges } from "../db/schema";
 import { httpError, requireEntry, requireProject } from "../lib/guard";
-import { aiEnabled, embed, chat, chatStream, generateImage, EXTRACT_MODEL } from "../lib/openai";
+import { aiEnabled, embed, chat, chatStream, generateImage, EXTRACT_MODEL, FAST_MODEL } from "../lib/openai";
 import { embedEntry, buildEntryText } from "../lib/embedding";
 import mammoth from "mammoth";
 
@@ -314,7 +314,7 @@ export async function aiRoutes(app: FastifyInstance) {
           'Responda SOMENTE JSON: {"options":[5 strings]}. Em português.',
       },
       { role: "user", content: `CONTEXTO DO MUNDO:\n${world.slice(0, 4000)}${seedTxt}\n\nRESPOSTAS ATÉ AGORA:\n${ans}${excludeTxt}\n\nPERGUNTA: ${question}` },
-    ], { json: true, temperature: 0.9 });
+    ], { json: true, temperature: 0.9, model: FAST_MODEL });
     let out: { options?: string[] } = {};
     try { out = JSON.parse(raw); } catch { throw httpError(502, "ai_invalid_response"); }
     return { options: (out.options ?? []).filter((o) => typeof o === "string" && o.trim()).slice(0, 5) };
@@ -717,7 +717,7 @@ export async function aiRoutes(app: FastifyInstance) {
           "Máximo 8 sugestões, priorize as mais fundamentadas.",
       },
       { role: "user", content: text },
-    ], { json: true, temperature: 0.5 });
+    ], { json: true, temperature: 0.5, model: FAST_MODEL });
 
     let suggestions: { source: string; target: string; type: string; reason?: string }[] = [];
     try {
