@@ -59,6 +59,44 @@ export async function chat(messages: ChatMsg[], opts: { temperature?: number; js
   return json.choices[0].message.content ?? "";
 }
 
+export interface ChatResult { text: string; model: string; tokensIn: number; tokensOut: number; cost: number | null; }
+
+// chamada completa para os agentes: modelo escolhido, limite de tempo e uso/custo (US$) informados pelo OpenRouter.
+export async function chatCall(
+  messages: ChatMsg[],
+  opts: { model: string; temperature?: number; maxTokens?: number; timeoutMs?: number },
+): Promise<ChatResult> {
+  const res = await fetch(`${BASE}/chat/completions`, {
+    method: "POST",
+    headers: headers(),
+    signal: AbortSignal.timeout(opts.timeoutMs ?? 180_000),
+    body: JSON.stringify({
+      model: opts.model,
+      messages,
+      temperature: opts.temperature ?? 0.7,
+      ...(opts.maxTokens ? { max_tokens: opts.maxTokens } : {}),
+      usage: { include: true },
+    }),
+  });
+  if (!res.ok) throw new Error(`openai_chat_${res.status}: ${(await res.text()).slice(0, 400)}`);
+  const json = (await res.json()) as {
+    model?: string;
+    choices?: { message?: { content?: string | null } }[];
+    usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
+    error?: { message?: string };
+  };
+  if (json.error) throw new Error(`openai_chat_error: ${json.error.message ?? "erro"}`);
+  const text = json.choices?.[0]?.message?.content ?? "";
+  if (!text.trim()) throw new Error("openai_chat_empty");
+  return {
+    text,
+    model: json.model ?? opts.model,
+    tokensIn: json.usage?.prompt_tokens ?? 0,
+    tokensOut: json.usage?.completion_tokens ?? 0,
+    cost: typeof json.usage?.cost === "number" ? json.usage.cost : null,
+  };
+}
+
 // versão streaming: chama onDelta a cada token e devolve o texto completo ao final.
 export async function chatStream(
   messages: ChatMsg[],

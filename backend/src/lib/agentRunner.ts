@@ -1,0 +1,83 @@
+// Motor comum dos agentes: lê a configuração do agente no mundo (modelo, criatividade, instruções),
+// junta o Guia de Estilo, chama o modelo (com o reserva se o principal falhar) e registra uso e custo.
+import { sql } from "../db/raw";
+import { AGENT_BY_KEY, MODELS } from "./agents";
+import { chatCall, type ChatMsg } from "./openai";
+import { httpError } from "./guard";
+
+export interface AgentConfig {
+  key: string; name: string; model: string; fallback: string | null;
+  temperature: number; enabled: boolean; instructions: string; styleGuide: string;
+}
+
+export async function agentConfig(projectId: string, key: string): Promise<AgentConfig> {
+  const def = AGENT_BY_KEY.get(key);
+  if (!def) throw httpError(404, "agent_not_found");
+  const [s] = await sql`SELECT model, temperature, enabled, instructions FROM agent_settings WHERE project_id = ${projectId} AND agent_key = ${key}`;
+  const [p] = await sql`SELECT style_guide FROM projects WHERE id = ${projectId}`;
+  return {
+    key, name: def.name,
+    model: (s?.model as string | null) || def.model,
+    fallback: def.fallback ?? null,
+    temperature: (s?.temperature as number | null) ?? def.temperature,
+    enabled: s ? !!s.enabled : true,
+    instructions: ((s?.instructions as string | null) ?? "").trim(),
+    styleGuide: ((p?.style_guide as string | null) ?? "").trim(),
+  };
+}
+
+export interface AgentRun {
+  text: string; model: string; usedFallback: boolean;
+  tokensIn: number; tokensOut: number; costUsd: number; ms: number;
+}
+
+function estimateCost(model: string, tin: number, tout: number) {
+  const p = MODELS[model]?.price;
+  return p ? (tin * p[0] + tout * p[1]) / 1_000_000 : 0;
+}
+
+/** Bloco de sistema comum: Guia de Estilo do mundo + instruções extras que o autor deu ao agente. */
+export function authorBlock(cfg: AgentConfig) {
+  const parts: string[] = [];
+  if (cfg.styleGuide) parts.push(`## Guia de Estilo do autor (siga sempre)\n${cfg.styleGuide}`);
+  if (cfg.instructions) parts.push(`## Instruções extras do autor para você\n${cfg.instructions}`);
+  return parts.join("\n\n");
+}
+
+export async function runAgent(
+  cfg: AgentConfig,
+  messages: ChatMsg[],
+  meta: { projectId: string; userId?: string; action?: string; maxTokens?: number },
+): Promise<AgentRun> {
+  if (!cfg.enabled) throw httpError(400, "agent_disabled");
+  const tries = [cfg.model, ...(cfg.fallback && cfg.fallback !== cfg.model ? [cfg.fallback] : [])];
+  let lastErr: unknown = null;
+  for (const [i, model] of tries.entries()) {
+    const t0 = Date.now();
+    try {
+      const r = await chatCall(messages, { model, temperature: cfg.temperature, maxTokens: meta.maxTokens });
+      const ms = Date.now() - t0;
+      const costUsd = r.cost ?? estimateCost(model, r.tokensIn, r.tokensOut);
+      await logRun(meta, cfg.key, model, r.tokensIn, r.tokensOut, costUsd, true, ms);
+      return { text: r.text, model, usedFallback: i > 0, tokensIn: r.tokensIn, tokensOut: r.tokensOut, costUsd, ms };
+    } catch (e) {
+      lastErr = e;
+      // sem chave configurada não adianta tentar o reserva
+      if ((e as Error).message === "ai_not_configured") throw e;
+      await logRun(meta, cfg.key, model, 0, 0, 0, false, Date.now() - t0, (e as Error).message);
+    }
+  }
+  const msg = (lastErr as Error)?.message ?? "erro";
+  throw httpError(502, `ai_failed: ${msg.slice(0, 300)}`);
+}
+
+async function logRun(
+  meta: { projectId: string; userId?: string; action?: string },
+  key: string, model: string, tin: number, tout: number, cost: number, ok: boolean, ms: number, error?: string,
+) {
+  try {
+    await sql`
+      INSERT INTO ai_runs (project_id, user_id, agent_key, action, model, tokens_in, tokens_out, cost_usd, ok, ms, error)
+      VALUES (${meta.projectId}, ${meta.userId ?? null}, ${key}, ${meta.action ?? null}, ${model}, ${tin}, ${tout}, ${cost}, ${ok}, ${ms}, ${error?.slice(0, 500) ?? null})`;
+  } catch { /* registro de uso nunca derruba a chamada */ }
+}
