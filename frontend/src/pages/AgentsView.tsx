@@ -18,8 +18,13 @@ const GROUPS: { key: Agent["group"]; title: string; hint: string }[] = [
 type AgentPatch = { model?: string | null; temperature?: number | null; enabled?: boolean; instructions?: string };
 
 const PHASE_LABEL: Record<number, string> = { 2: "entra na fase 2 (IA na seleção)", 3: "entra na fase 3 (Sala de Revisão)", 4: "entra na fase 4 (próximo capítulo)" };
-const ACTIVE_PHASE = 2; // fases já publicadas: agentes dessas fases estão em uso
-const WHERE_ACTIVE: Record<string, string> = { selection: "em uso no Manuscrito (selecione um trecho)" };
+const ACTIVE_PHASE = 3; // fases já publicadas: agentes dessas fases estão em uso
+const REVIEW_WHERE = "em uso na aba Revisão do Manuscrito";
+const WHERE_ACTIVE: Record<string, string> = {
+  selection: "em uso no Manuscrito (selecione um trecho)",
+  continuity: REVIEW_WHERE, world_rules: REVIEW_WHERE, dialogue: REVIEW_WHERE, prose: REVIEW_WHERE,
+  structure: REVIEW_WHERE, grammar: REVIEW_WHERE, repetition: REVIEW_WHERE,
+};
 
 interface Usage { agent_key: string; calls: number; failures: number; cost_usd: number; }
 const usd = (v: number) => `US$ ${v < 0.01 && v > 0 ? v.toFixed(4).replace(".", ",") : v.toFixed(2).replace(".", ",")}`;
