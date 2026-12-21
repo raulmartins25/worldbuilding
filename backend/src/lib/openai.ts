@@ -2,10 +2,12 @@
 // Chave: OPENROUTER_API_KEY (ou OPEN_ROUTER_KEY / OPENAI_API_KEY, aceitas como alternativa).
 // Modelos e URL base podem ser trocados por env sem mexer no código.
 const EMBED_MODEL = process.env.OPENAI_EMBED_MODEL ?? "openai/text-embedding-3-small";
-const CHAT_MODEL = process.env.OPENAI_CHAT_MODEL ?? "openai/gpt-4o-mini";
+const CHAT_MODEL = process.env.OPENAI_CHAT_MODEL ?? "anthropic/claude-sonnet-5.5";
+// modelo barato e rápido para sugestões curtas (opções do assistente de criação, ligações sugeridas)
+export const FAST_MODEL = process.env.OPENAI_FAST_MODEL ?? "anthropic/claude-haiku-5.5";
 // modelo usado nas extrações de fidelidade (ingestão de documentos) — mais forte que o padrão
-export const EXTRACT_MODEL = process.env.OPENAI_EXTRACT_MODEL ?? "openai/gpt-4o";
-const IMAGE_MODEL = process.env.OPENAI_IMAGE_MODEL ?? "google/gemini-2.5-flash-image";
+export const EXTRACT_MODEL = process.env.OPENAI_EXTRACT_MODEL ?? "google/gemini-4-hydrogen";
+const IMAGE_MODEL = process.env.OPENAI_IMAGE_MODEL ?? "google/gemini-nano-banana-3";
 const BASE = process.env.OPENAI_BASE_URL ?? "https://openrouter.ai/api/v1";
 
 const apiKey = () =>
@@ -56,7 +58,16 @@ export async function chat(messages: ChatMsg[], opts: { temperature?: number; js
   });
   if (!res.ok) throw new Error(`openai_chat_${res.status}: ${await res.text()}`);
   const json = (await res.json()) as { choices: { message: { content: string } }[] };
-  return json.choices[0].message.content ?? "";
+  const text = json.choices[0].message.content ?? "";
+  return opts.json ? jsonOnly(text) : text;
+}
+
+/** Alguns modelos (Claude, Gemini) põem o JSON dentro de ``` ou com texto em volta: devolve só o objeto. */
+export function jsonOnly(raw: string): string {
+  let t = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
+  const a = t.indexOf("{"), b = t.lastIndexOf("}");
+  if (a > 0 || (b >= 0 && b < t.length - 1)) { if (a >= 0 && b > a) t = t.slice(a, b + 1); }
+  return t;
 }
 
 export interface ChatResult { text: string; model: string; tokensIn: number; tokensOut: number; cost: number | null; }
