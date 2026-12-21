@@ -16,6 +16,7 @@ import {
   customType,
   primaryKey,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 const citext = customType<{ data: string }>({
   dataType() {
@@ -69,6 +70,7 @@ export const entries = pgTable("entries", {
   importance: smallint("importance").notNull().default(0),
   status: entryStatus("status").notNull().default("draft"),
   metadata: jsonb("metadata").notNull().default({}),
+  aliases: text("aliases").array().notNull().default(sql`'{}'::text[]`),
   embedding: vector("embedding", { dimensions: 1536 }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
