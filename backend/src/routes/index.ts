@@ -14,6 +14,7 @@ import { timelineRoutes } from "./timeline";
 import { manuscriptRoutes } from "./manuscript";
 import { agentRoutes } from "./agents";
 import { assistRoutes } from "./assist";
+import { reviewRoutes } from "./review";
 
 export async function registerRoutes(app: FastifyInstance) {
   app.register(authRoutes, { prefix: "/auth" });
@@ -31,4 +32,5 @@ export async function registerRoutes(app: FastifyInstance) {
   app.register(manuscriptRoutes);
   app.register(agentRoutes);
   app.register(assistRoutes);
+  app.register(reviewRoutes);
 }
