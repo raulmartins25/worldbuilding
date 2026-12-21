@@ -14,6 +14,7 @@ import { ContainerTree } from "./ContainerTree";
 import { BatchImportModal } from "./BatchImportModal";
 import { WorldWizard } from "./WorldWizard";
 import { ManuscriptView } from "./manuscript/ManuscriptView";
+import { NextChapterView } from "./manuscript/NextChapterView";
 import { AgentsView } from "./AgentsView";
 
 // lentes espaciais: camadas sobre o MESMO canvas-home (rota índice), alternadas sem trocar de tela
@@ -193,6 +194,7 @@ export function WorldShell() {
                   <Route path="entries" element={<EntriesView projectId={pid!} />} />
                   <Route path="ia" element={<AIView projectId={pid!} />} />
                   <Route path="agentes" element={<AgentsView projectId={pid!} />} />
+                  <Route path="manuscrito/novo-capitulo/:jobId?" element={<NextChapterView projectId={pid!} />} />
                   <Route path="manuscrito/:nodeId?" element={<ManuscriptView projectId={pid!} />} />
                 </Routes>
               </ErrorBoundary>
