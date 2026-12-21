@@ -1,7 +1,8 @@
 // Estrutura do manuscrito: livro → partes → capítulos → cenas, com arrastar e soltar.
+import { Link } from "react-router-dom";
 import { Fragment, useMemo, useState, type DragEvent } from "react";
 import {
-  IconChevronDown, IconChevronRight, IconFolder, IconFileText, IconMovie, IconPlus, IconDots,
+  IconChevronDown, IconChevronRight, IconFolder, IconFileText, IconMovie, IconPlus, IconDots, IconSparkles,
   IconPencil, IconTrash, IconBook, IconArrowUp, IconArrowDown,
 } from "@tabler/icons-react";
 import { api } from "../../lib/api";
@@ -206,6 +207,9 @@ export function Binder({
       </div>
 
       {err && <div className="binder-err">{err}</div>}
+      <Link className="binder-next" to={`/worlds/${projectId}/manuscrito/novo-capitulo${selectedId ? `?depois=${selectedId}` : ""}`}>
+        <IconSparkles size={15} /> Próximo capítulo com IA
+      </Link>
       <div className="binder-add">
         <button onClick={() => add("chapter", null)}><IconPlus size={14} /> Capítulo</button>
         <button onClick={() => add("part", null)}><IconPlus size={14} /> Parte</button>
