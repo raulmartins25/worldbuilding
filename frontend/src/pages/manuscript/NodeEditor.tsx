@@ -1,6 +1,6 @@
 // Editor de um capítulo/cena: texto rico, salvamento automático e nomes ligados às fichas.
 import { useCallback, useEffect, useRef, useState, type MouseEvent as RMouseEvent } from "react";
-import { useEditor, EditorContent, type Editor } from "@tiptap/react";
+import { useEditor, EditorContent, BubbleMenu, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Underline from "@tiptap/extension-underline";
 import Highlight from "@tiptap/extension-highlight";
@@ -9,7 +9,7 @@ import Typography from "@tiptap/extension-typography";
 import {
   IconBold, IconItalic, IconUnderline, IconStrikethrough, IconH2, IconH3, IconQuote, IconList,
   IconListNumbers, IconSeparator, IconHighlight, IconArrowBackUp, IconArrowForwardUp, IconMaximize,
-  IconMinimize, IconCloudCheck, IconCloudUpload, IconAlertTriangle, IconExternalLink,
+  IconMinimize, IconCloudCheck, IconCloudUpload, IconAlertTriangle, IconExternalLink, IconSparkles,
 } from "@tabler/icons-react";
 import { api } from "../../lib/api";
 import { EntityLinks, citedEntities, entityLinksKey, type Matcher, type NameEntry } from "../../lib/entityLinks";
@@ -18,6 +18,7 @@ import { typeMeta, STATUS_LABEL } from "../../lib/entryTypes";
 import { EntryIcon } from "../../lib/EntryIcon";
 import { TYPE_TEMPLATES } from "../../lib/templates";
 import type { EntryType } from "../../lib/types";
+import { AiTarget, AiActions, AiPanel, useSelectionAI } from "./SelectionAI";
 
 type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
 const AUTOSAVE_MS = 1200;
@@ -29,7 +30,7 @@ function Tool({ on, active, title, children, disabled }: { on: () => void; activ
   );
 }
 
-function Toolbar({ editor }: { editor: Editor }) {
+function Toolbar({ editor, extra }: { editor: Editor; extra?: React.ReactNode }) {
   const c = () => editor.chain().focus();
   return (
     <div className="ms-toolbar">
@@ -48,6 +49,7 @@ function Toolbar({ editor }: { editor: Editor }) {
       <span className="ms-tool-sep" />
       <Tool title="Desfazer (Ctrl+Z)" disabled={!editor.can().undo()} on={() => c().undo().run()}><IconArrowBackUp size={16} /></Tool>
       <Tool title="Refazer (Ctrl+Shift+Z)" disabled={!editor.can().redo()} on={() => c().redo().run()}><IconArrowForwardUp size={16} /></Tool>
+      {extra}
     </div>
   );
 }
@@ -99,7 +101,6 @@ export function NodeEditor({
   const pending = useRef(false);
   const flushRef = useRef<() => Promise<void>>(async () => {});
   const citeRef = useRef<(ed: Editor) => void>(() => {});
-  void projectId;
 
   const editor = useEditor({
     extensions: [
@@ -107,6 +108,7 @@ export function NodeEditor({
       Underline, Highlight, Typography,
       Placeholder.configure({ placeholder: "Comece a escrever… (nomes de fichas e apelidos são reconhecidos sozinhos)" }),
       EntityLinks.configure({ getMatcher: () => matcherRef.current }),
+      AiTarget,
     ],
     content: "",
     onUpdate: ({ editor }) => {
@@ -118,6 +120,25 @@ export function NodeEditor({
       citeRef.current(editor);
     },
   });
+
+  // ── IA na seleção ──
+  const ai = useSelectionAI(editor, projectId, node.id);
+  const aiBusy = useRef(false);
+  aiBusy.current = !!ai.job?.loading;
+  const [aiMenu, setAiMenu] = useState(false);
+  const [aiPopTop, setAiPopTop] = useState(0);
+  const aiMenuOpen = useRef(false);
+  aiMenuOpen.current = aiMenu;
+  // telas de toque: sem bolha (briga com o menu nativo de seleção); usa-se o botão IA da barra
+  const [touch] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(hover: none)").matches);
+  const aiMenuRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!aiMenu) return;
+    const h = (e: MouseEvent) => { if (aiMenuRef.current && !aiMenuRef.current.contains(e.target as Node)) setAiMenu(false); };
+    window.addEventListener("mousedown", h);
+    return () => window.removeEventListener("mousedown", h);
+  }, [aiMenu]);
+  const runAi = (a: Parameters<typeof ai.start>[0], instruction?: string) => { setAiMenu(false); ai.start(a, instruction); };
 
   const scheduleCite = useCallback((ed: Editor) => {
     if (citeTimer.current) window.clearTimeout(citeTimer.current);
@@ -228,12 +249,38 @@ export function NodeEditor({
             {focus ? <IconMinimize size={16} /> : <IconMaximize size={16} />}
           </button>
         </div>
-        {editor && <Toolbar editor={editor} />}
+        {editor && (
+          <Toolbar editor={editor} extra={
+            <div className="ai-tool-wrap" ref={aiMenuRef}>
+              <button type="button" className={`ms-tool ai-tool${aiMenu ? " on" : ""}`} title="IA no texto: selecione um trecho, ou continue a partir do cursor"
+                onMouseDown={(e) => { e.preventDefault(); setAiPopTop(e.currentTarget.getBoundingClientRect().bottom + 4); setAiMenu((v) => !v); }}>
+                <IconSparkles size={16} /> <span>IA</span>
+              </button>
+              {aiMenu && (
+                <div className="ai-tool-pop" style={{ "--ai-pop-top": `${aiPopTop}px` } as React.CSSProperties}>
+                  <AiActions hasSelection={!editor.state.selection.empty} onRun={runAi} />
+                </div>
+              )}
+            </div>
+          } />
+        )}
       </div>
 
       <div className="ms-page" onMouseOver={onOver} onMouseOut={onOut} onClick={onClick}>
         <EditorContent editor={editor} className="ms-prose" />
+        {editor && !touch && (
+          <BubbleMenu editor={editor} pluginKey="aiBubble" updateDelay={150}
+            tippyOptions={{ duration: 120, placement: "top-start", maxWidth: "none", zIndex: 60 }}
+            shouldShow={({ editor: ed, state }) => {
+              const { from, to, empty } = state.selection;
+              return ed.isEditable && !empty && !aiBusy.current && !aiMenuOpen.current && state.doc.textBetween(from, to, " ").trim().length > 1;
+            }}>
+            <AiActions hasSelection compact onRun={runAi} />
+          </BubbleMenu>
+        )}
       </div>
+
+      {ai.job && editor && <AiPanel editor={editor} job={ai.job} onRetry={ai.retry} onClose={ai.close} />}
 
       {card && cardEntry && (
         <EntityCard e={cardEntry} x={card.x} y={card.y}
