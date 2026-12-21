@@ -19,6 +19,9 @@ import { EntryIcon } from "../../lib/EntryIcon";
 import { TYPE_TEMPLATES } from "../../lib/templates";
 import type { EntryType } from "../../lib/types";
 import { AiTarget, AiActions, AiPanel, useSelectionAI } from "./SelectionAI";
+import { ReviewMarks, reviewKey, indexDoc, findQuote, type ReviewComment } from "../../lib/review";
+import type { EditorApi } from "./ReviewPanel";
+import { TextSelection } from "@tiptap/pm/state";
 
 type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
 const AUTOSAVE_MS = 1200;
@@ -82,10 +85,13 @@ function EntityCard({ e, x, y, onOpen, onEnter, onLeave }: { e: NameEntry; x: nu
 
 export function NodeEditor({
   node, trail, projectId, matcher, nameIndex, focus, onToggleFocus, onSaved, onCited, onOpenEntry,
+  reviewComments, activeComment, onCommentClick, apiRef,
 }: {
   node: MNodeFull; trail: string[]; projectId: string; matcher: Matcher; nameIndex: Map<string, NameEntry>;
   focus: boolean; onToggleFocus: () => void;
   onSaved: (n: MNode) => void; onCited: (counts: Map<string, number>, text: string) => void; onOpenEntry: (id: string) => void;
+  reviewComments?: ReviewComment[]; activeComment?: string | null; onCommentClick?: (id: string) => void;
+  apiRef?: React.MutableRefObject<EditorApi | null>;
 }) {
   const [title, setTitle] = useState(node.title);
   const [status, setStatus] = useState<MStatus>(node.status);
@@ -101,6 +107,11 @@ export function NodeEditor({
   const pending = useRef(false);
   const flushRef = useRef<() => Promise<void>>(async () => {});
   const citeRef = useRef<(ed: Editor) => void>(() => {});
+  const commentsRef = useRef<ReviewComment[]>(reviewComments ?? []);
+  const activeRef = useRef<string | null>(activeComment ?? null);
+  const marksTimer = useRef<number | null>(null);
+  commentsRef.current = reviewComments ?? [];
+  activeRef.current = activeComment ?? null;
 
   const editor = useEditor({
     extensions: [
@@ -109,6 +120,7 @@ export function NodeEditor({
       Placeholder.configure({ placeholder: "Comece a escrever… (nomes de fichas e apelidos são reconhecidos sozinhos)" }),
       EntityLinks.configure({ getMatcher: () => matcherRef.current }),
       AiTarget,
+      ReviewMarks.configure({ getComments: () => commentsRef.current, getActive: () => activeRef.current }),
     ],
     content: "",
     onUpdate: ({ editor }) => {
@@ -118,6 +130,11 @@ export function NodeEditor({
       if (timer.current) window.clearTimeout(timer.current);
       timer.current = window.setTimeout(() => void flushRef.current(), AUTOSAVE_MS);
       citeRef.current(editor);
+      // depois de editar, procura de novo os trechos comentados (o mapeamento cobre o meio-tempo)
+      if (commentsRef.current.length) {
+        if (marksTimer.current) window.clearTimeout(marksTimer.current);
+        marksTimer.current = window.setTimeout(() => { if (!editor.isDestroyed) editor.view.dispatch(editor.state.tr.setMeta(reviewKey, true)); }, 800);
+      }
     },
   });
 
@@ -175,6 +192,35 @@ export function NodeEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, node.id]);
 
+  // comentários da revisão mudaram → remarca o texto
+  useEffect(() => {
+    if (editor && !editor.isDestroyed) editor.view.dispatch(editor.state.tr.setMeta(reviewKey, true));
+  }, [editor, reviewComments, activeComment]);
+
+  // ações que o painel de revisão usa no editor
+  useEffect(() => {
+    if (!apiRef) return;
+    const locate = (c: ReviewComment) => (editor && c.quote ? findQuote(indexDoc(editor.state.doc), c.quote) : null);
+    apiRef.current = {
+      flush: () => flushRef.current(),
+      focusComment: (c) => {
+        const r = locate(c);
+        if (!editor || !r) return false;
+        editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, r.from, r.to)).scrollIntoView());
+        const el = editor.view.domAtPos(r.from).node as HTMLElement;
+        (el.nodeType === 1 ? el : el.parentElement)?.scrollIntoView({ block: "center", behavior: "smooth" });
+        return true;
+      },
+      replaceComment: (c, text) => {
+        const r = locate(c);
+        if (!editor || !r) return false;
+        editor.view.dispatch(editor.state.tr.insertText(text, r.from, r.to).scrollIntoView());
+        return true;
+      },
+    };
+    return () => { if (apiRef.current) apiRef.current = null; };
+  }, [editor, apiRef]);
+
   // índice de nomes mudou → redecora
   useEffect(() => {
     matcherRef.current = matcher;
@@ -213,6 +259,10 @@ export function NodeEditor({
   const onOver = (e: RMouseEvent) => { const el = linkAt(e.target); if (el) showCard(el); };
   const onOut = (e: RMouseEvent) => { if (linkAt(e.target)) hideSoon(); };
   const onClick = (e: RMouseEvent) => {
+    const mark = e.target instanceof HTMLElement ? e.target.closest<HTMLElement>(".rv-mark") : null;
+    if (mark?.dataset.commentId && onCommentClick && !(e.metaKey || e.ctrlKey) && editor?.state.selection.empty) {
+      onCommentClick(mark.dataset.commentId);
+    }
     const el = linkAt(e.target);
     if (!el?.dataset.entryId) return;
     if (e.metaKey || e.ctrlKey) { e.preventDefault(); setCard(null); onOpenEntry(el.dataset.entryId); return; }

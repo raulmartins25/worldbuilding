@@ -1,5 +1,5 @@
 // Área "Manuscrito": estrutura (esquerda) · editor (centro) · contexto da cena (direita).
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { IconLayoutSidebarLeftExpand, IconLayoutSidebarRightExpand, IconFileText } from "@tabler/icons-react";
 import { api } from "../../lib/api";
@@ -8,7 +8,9 @@ import { buildMatcher, type NameEntry } from "../../lib/entityLinks";
 import { KIND_LABEL, type Book, type MNode, type MNodeFull } from "../../lib/manuscript";
 import { Binder } from "./Binder";
 import { NodeEditor } from "./NodeEditor";
-import { SidePanel } from "./SidePanel";
+import { SidePanel, type PanelTab } from "./SidePanel";
+import { ReviewPanel, type EditorApi } from "./ReviewPanel";
+import { useReview } from "./useReview";
 import { EntryDrawer } from "../EntryDrawer";
 
 export function ManuscriptView({ projectId }: { projectId: string }) {
@@ -30,6 +32,16 @@ export function ManuscriptView({ projectId }: { projectId: string }) {
   const [showPanel, setShowPanel] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rev, setRev] = useState(0); // força recarregar o editor (ex.: após restaurar versão)
+  const [panelTab, setPanelTab] = useState<PanelTab>("cena");
+  const [activeComment, setActiveComment] = useState<string | null>(null);
+  const editorApi = useRef<EditorApi | null>(null);
+  const review = useReview(current?.id ?? null);
+  useEffect(() => { setActiveComment(null); }, [current?.id]);
+  const openComments = useMemo(() => review.comments.filter((c) => c.status === "open"), [review.comments]);
+  const onCommentClick = useCallback((id: string) => {
+    setActiveComment(id); setPanelTab("revisao");
+    if (mobile) setShowPanel(true);
+  }, [mobile]);
 
   const go = useCallback((id: string | null, replace = false) => {
     navigate(`/worlds/${projectId}/manuscrito${id ? `/${id}` : ""}`, { replace });
@@ -113,7 +125,12 @@ export function ManuscriptView({ projectId }: { projectId: string }) {
     <SidePanel node={current} projectId={projectId} entries={entries} nameIndex={nameIndex} cited={cited} text={text} matcher={matcher}
       onSaved={onSaved} onOpenEntry={openEntry} onEntryCreated={() => void loadIndex()}
       onRestored={(n) => { setCurrent({ ...n }); onSaved(n); setRev((r) => r + 1); }}
-      onClose={mobile ? () => setShowPanel(false) : undefined} />
+      onClose={mobile ? () => setShowPanel(false) : undefined}
+      tab={panelTab} onTab={setPanelTab} reviewCount={openComments.length}
+      reviewSlot={
+        <ReviewPanel nodeId={current.id} review={review} activeId={activeComment} editorApi={editorApi}
+          onActivate={(id) => { setActiveComment(id); if (mobile && id) setShowPanel(false); }} />
+      } />
   );
 
   if (error) return <div className="ms-empty"><p>Não consegui abrir o manuscrito: {error}</p><button onClick={() => { setError(null); void loadTree(); }}>Tentar de novo</button></div>;
@@ -132,7 +149,8 @@ export function ManuscriptView({ projectId }: { projectId: string }) {
         )}
         {current ? (
           <NodeEditor key={`${current.id}:${rev}`} node={current} trail={trail} projectId={projectId} matcher={matcher} nameIndex={nameIndex}
-            focus={focus} onToggleFocus={() => setFocus((f) => !f)} onSaved={onSaved} onCited={onCited} onOpenEntry={openEntry} />
+            focus={focus} onToggleFocus={() => setFocus((f) => !f)} onSaved={onSaved} onCited={onCited} onOpenEntry={openEntry}
+            reviewComments={review.comments} activeComment={activeComment} onCommentClick={onCommentClick} apiRef={editorApi} />
         ) : (
           <div className="ms-empty">
             <IconFileText size={40} color="var(--muted)" />

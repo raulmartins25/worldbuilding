@@ -1,6 +1,6 @@
 // Painel lateral do manuscrito: contexto da cena (fichas citadas, POV, local, quando, nomes sem ficha, notas) e versões.
-import { useEffect, useMemo, useState } from "react";
-import { IconHistory, IconRestore, IconEye, IconDeviceFloppy, IconPlus, IconX } from "@tabler/icons-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { IconHistory, IconRestore, IconEye, IconDeviceFloppy, IconPlus, IconX, IconChecklist } from "@tabler/icons-react";
 import { api } from "../../lib/api";
 import { unknownNames, type Matcher, type NameEntry } from "../../lib/entityLinks";
 import { typeMeta } from "../../lib/entryTypes";
@@ -8,7 +8,8 @@ import { EntryIcon } from "../../lib/EntryIcon";
 import { fmt, when, type MNode, type MNodeFull, type MVersion } from "../../lib/manuscript";
 import { ENTRY_TYPES, type EntryType } from "../../lib/types";
 
-type Tab = "cena" | "versoes";
+export type PanelTab = "cena" | "versoes" | "revisao";
+type Tab = PanelTab;
 
 function docToParagraphs(doc: unknown): string[] {
   const out: string[] = [];
@@ -29,13 +30,17 @@ function docToParagraphs(doc: unknown): string[] {
 
 export function SidePanel({
   node, projectId, entries, nameIndex, cited, text, matcher, onSaved, onOpenEntry, onEntryCreated, onRestored, onClose,
+  tab: tabProp, onTab, reviewSlot, reviewCount,
 }: {
   node: MNodeFull; projectId: string; entries: NameEntry[]; nameIndex: Map<string, NameEntry>;
   cited: Map<string, number>; text: string; matcher: Matcher;
   onSaved: (n: MNode) => void; onOpenEntry: (id: string) => void; onEntryCreated: () => void;
   onRestored: (n: MNodeFull) => void; onClose?: () => void;
+  tab?: Tab; onTab?: (t: Tab) => void; reviewSlot?: ReactNode; reviewCount?: number;
 }) {
-  const [tab, setTab] = useState<Tab>("cena");
+  const [tabState, setTabState] = useState<Tab>("cena");
+  const tab = tabProp ?? tabState;
+  const setTab = (t: Tab) => { setTabState(t); onTab?.(t); };
   const [summary, setSummary] = useState(node.summary ?? "");
   const [notes, setNotes] = useState(node.notes ?? "");
   const [storyTime, setStoryTime] = useState(node.storyTime ?? "");
@@ -109,8 +114,15 @@ export function SidePanel({
       <div className="sp-tabs">
         <button className={tab === "cena" ? "on" : ""} onClick={() => setTab("cena")}>Nesta cena</button>
         <button className={tab === "versoes" ? "on" : ""} onClick={() => setTab("versoes")}><IconHistory size={14} /> Versões</button>
+        {reviewSlot && (
+          <button className={tab === "revisao" ? "on" : ""} onClick={() => setTab("revisao")}>
+            <IconChecklist size={14} /> Revisão{reviewCount ? <span className="sp-count">{reviewCount}</span> : null}
+          </button>
+        )}
         {onClose && <button className="sp-close" onClick={onClose} aria-label="fechar"><IconX size={16} /></button>}
       </div>
+
+      {tab === "revisao" && reviewSlot && <div className="sp-body">{reviewSlot}</div>}
 
       {tab === "cena" && (
         <div className="sp-body">
