@@ -1,0 +1,160 @@
+// Agentes de IA do mundo: modelo de cada um (com atalhos), criatividade, instruções extras e Guia de Estilo.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { IconRobot, IconRestore, IconChevronDown, IconChevronRight, IconCheck } from "@tabler/icons-react";
+import { api } from "../lib/api";
+
+interface ModelInfo { id: string; label: string; vendor: string; price: [number, number]; note?: string; }
+interface Agent {
+  key: string; name: string; group: "escrita" | "revisao" | "memoria"; description: string; phase: number;
+  presets: string[]; defaultModel: string; fallback: string | null; defaultTemperature: number;
+  model: string; customModel: boolean; temperature: number; enabled: boolean; instructions: string;
+}
+
+const GROUPS: { key: Agent["group"]; title: string; hint: string }[] = [
+  { key: "escrita", title: "Escrita", hint: "Quem escreve, planeja e reescreve." },
+  { key: "revisao", title: "Sala de Revisão", hint: "Especialistas que comentam o texto — cada um olha uma coisa só." },
+  { key: "memoria", title: "Memória do mundo", hint: "Mantém a bíblia e os resumos em dia depois de cada capítulo." },
+];
+type AgentPatch = { model?: string | null; temperature?: number | null; enabled?: boolean; instructions?: string };
+
+const PHASE_LABEL: Record<number, string> = { 2: "entra na fase 2 (IA na seleção)", 3: "entra na fase 3 (Sala de Revisão)", 4: "entra na fase 4 (próximo capítulo)" };
+
+const price = (m?: ModelInfo) => (m ? `US$ ${m.price[0].toLocaleString("pt-BR")} / ${m.price[1].toLocaleString("pt-BR")} por 1M tokens` : "preço conforme o OpenRouter");
+const creativity = (t: number) => (t <= 0.25 ? "preciso" : t <= 0.55 ? "equilibrado" : t <= 0.9 ? "criativo" : "bem solto");
+
+function AgentCard({ a, models, onChange }: { a: Agent; models: Map<string, ModelInfo>; onChange: (key: string, patch: AgentPatch) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [custom, setCustom] = useState(!models.has(a.model));
+  const [customId, setCustomId] = useState(models.has(a.model) ? "" : a.model);
+  const [temp, setTemp] = useState(a.temperature);
+  const [instr, setInstr] = useState(a.instructions);
+  const [saved, setSaved] = useState(false);
+  const m = models.get(a.model);
+
+  const done = async (p: AgentPatch) => { await onChange(a.key, p); setSaved(true); setTimeout(() => setSaved(false), 1500); };
+
+  return (
+    <div className={`agent-card${a.enabled ? "" : " off"}`}>
+      <div className="agent-head">
+        <div className="agent-name grow">{a.name} {saved && <IconCheck size={14} color="var(--success)" />}</div>
+        <span className="agent-phase">{PHASE_LABEL[a.phase] ?? ""}</span>
+      </div>
+      <div className="agent-desc muted">{a.description}</div>
+
+      {a.presets.length > 0 && (
+        <div className="agent-presets">
+          {a.presets.map((id) => {
+            const p = models.get(id);
+            return (
+              <button key={id} className={a.model === id ? "on" : ""} onClick={() => { setCustom(false); void done({ model: id }); }} title={p ? price(p) : id}>
+                {p?.label ?? id}{id === a.defaultModel ? " · padrão" : ""}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="agent-model">
+        <select value={custom ? "__custom" : a.model} onChange={(e) => {
+          if (e.target.value === "__custom") { setCustom(true); return; }
+          setCustom(false); void done({ model: e.target.value });
+        }}>
+          {[...models.values()].map((x) => <option key={x.id} value={x.id}>{x.label} — {x.vendor}{x.id === a.defaultModel ? " (padrão)" : ""}</option>)}
+          <option value="__custom">Outro modelo do OpenRouter…</option>
+        </select>
+        {custom && (
+          <input value={customId} placeholder="empresa/modelo, ex.: x-ai/grok-4.7" onChange={(e) => setCustomId(e.target.value)}
+            onBlur={() => { if (customId.trim() && customId.trim() !== a.model) void done({ model: customId.trim() }); }} />
+        )}
+        <div className="agent-price muted">{price(m)}{m?.note ? ` · ${m.note}` : ""}</div>
+      </div>
+
+      <button className="agent-more" onClick={() => setOpen((o) => !o)}>
+        {open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />} Ajustes
+      </button>
+      {open && (
+        <div className="agent-adv">
+          <label>Criatividade: <strong>{creativity(temp)}</strong> ({temp.toFixed(2)})
+            <input type="range" min={0} max={1.2} step={0.05} value={temp} onChange={(e) => setTemp(Number(e.target.value))}
+              onMouseUp={() => void done({ temperature: temp })} onTouchEnd={() => void done({ temperature: temp })} onKeyUp={() => void done({ temperature: temp })} />
+          </label>
+          <label>Instruções extras para este agente
+            <textarea rows={3} value={instr} placeholder="ex.: seja duro com advérbios terminados em -mente"
+              onChange={(e) => setInstr(e.target.value)} onBlur={() => { if (instr !== a.instructions) void done({ instructions: instr }); }} />
+          </label>
+          <div className="row" style={{ gap: 8 }}>
+            <label className="agent-toggle"><input type="checkbox" checked={a.enabled} onChange={(e) => void done({ enabled: e.target.checked })} /> ativo</label>
+            <span className="grow" />
+            {(a.customModel || a.temperature !== a.defaultTemperature) && (
+              <button onClick={() => { setCustom(false); setTemp(a.defaultTemperature); void done({ model: null, temperature: null }); }}>
+                <IconRestore size={14} /> Voltar ao padrão
+              </button>
+            )}
+          </div>
+          {a.fallback && <div className="muted" style={{ fontSize: 12 }}>Reserva automática se o modelo sair do ar: {models.get(a.fallback)?.label ?? a.fallback}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AgentsView({ projectId }: { projectId: string }) {
+  const [agents, setAgents] = useState<Agent[] | null>(null);
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [guide, setGuide] = useState("");
+  const [guideSaved, setGuideSaved] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const lastGuide = useRef("");
+
+  async function load() {
+    const r = await api.get<{ agents: Agent[]; models: ModelInfo[]; styleGuide: string }>(`/projects/${projectId}/agents`);
+    setAgents(r.agents); setModels(r.models); setGuide(r.styleGuide); lastGuide.current = r.styleGuide;
+  }
+  useEffect(() => { load().catch((e) => setErr(String(e?.message ?? e))); }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const modelMap = useMemo(() => new Map(models.map((m) => [m.id, m])), [models]);
+
+  async function change(key: string, patch: AgentPatch) {
+    setErr(null);
+    try {
+      await api.put(`/projects/${projectId}/agents/${key}`, patch);
+      await load();
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+  }
+  async function saveGuide() {
+    if (guide === lastGuide.current) return;
+    await api.put(`/projects/${projectId}/style-guide`, { text: guide });
+    lastGuide.current = guide;
+    setGuideSaved(new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }));
+  }
+
+  return (
+    <div className="agents-view">
+      <div className="agents-inner">
+        <h2><IconRobot size={22} /> Agentes e modelos</h2>
+        <p className="muted">Cada agente cuida de uma parte do trabalho e usa o modelo de IA mais indicado para ela (via OpenRouter).
+          Os padrões já vêm escolhidos por qualidade; troque quando quiser. Os agentes entram em operação conforme as próximas fases ficam prontas.</p>
+        {err && <div className="agents-err">{err}</div>}
+
+        <section className="agents-guide">
+          <h3>Guia de Estilo do mundo</h3>
+          <p className="muted">Todos os agentes seguem estas regras: narrador, tempo verbal, como marcar diálogos, palavras proibidas, glossário…</p>
+          <textarea rows={6} value={guide} onChange={(e) => setGuide(e.target.value)} onBlur={() => void saveGuide()}
+            placeholder={"ex.:\n- Narrador em 3ª pessoa limitada, no passado.\n- Diálogos com travessão (—), sem aspas.\n- Evitar: \"de repente\", \"um arrepio percorreu\".\n- Magia nunca é explicada em termos científicos."} />
+          {guideSaved && <div className="muted" style={{ fontSize: 12 }}>salvo às {guideSaved}</div>}
+        </section>
+
+        {!agents && !err && <p className="muted">Carregando…</p>}
+        {agents && GROUPS.map((g) => (
+          <section key={g.key} className="agents-group">
+            <h3>{g.title}</h3>
+            <p className="muted">{g.hint}</p>
+            <div className="agents-grid">
+              {agents.filter((a) => a.group === g.key).map((a) => <AgentCard key={`${a.key}:${a.model}`} a={a} models={modelMap} onChange={change} />)}
+            </div>
+          </section>
+        ))}
+      </div>
+    </div>
+  );
+}

@@ -13,6 +13,8 @@ import { CommandPalette } from "./CommandPalette";
 import { ContainerTree } from "./ContainerTree";
 import { BatchImportModal } from "./BatchImportModal";
 import { WorldWizard } from "./WorldWizard";
+import { ManuscriptView } from "./manuscript/ManuscriptView";
+import { AgentsView } from "./AgentsView";
 
 // lentes espaciais: camadas sobre o MESMO canvas-home (rota índice), alternadas sem trocar de tela
 const LENSES: { key: Lens; label: string }[] = [
@@ -25,6 +27,7 @@ const LENSES: { key: Lens; label: string }[] = [
 const SECTIONS: { to: string; label: string }[] = [
   { to: "entries", label: "Fichas" },
   { to: "ia", label: "IA" },
+  { to: "agentes", label: "Agentes" },
 ];
 
 export function WorldShell() {
@@ -54,6 +57,7 @@ export function WorldShell() {
 
   const seg = (location.pathname.split(`/worlds/${pid}`)[1] ?? "").replace(/^\//, "");
   const onIndex = seg === "";
+  const area: "universo" | "manuscrito" = seg.startsWith("manuscrito") ? "manuscrito" : "universo";
 
   const selectLens = (l: Lens) => { setLens(l); if (!onIndex) navigate(`/worlds/${pid}`); };
 
@@ -101,7 +105,7 @@ export function WorldShell() {
       onWizard={() => { setDrawerOpen(false); setWizardOpen(true); }}
     />
   );
-  const showDock = !mobile && !immersive;
+  const showDock = !mobile && !immersive && area === "universo" && seg !== "agentes";
 
   return (
     <ThemeCtx.Provider value={theme}>
@@ -130,15 +134,21 @@ export function WorldShell() {
 
         {/* barra de lentes (rolagem horizontal no mobile) */}
         <div className="row no-scrollbar" style={{ padding: "8px 12px", borderBottom: "1px solid var(--border)", background: "var(--panel)", flexShrink: 0, gap: 6, flexWrap: mobile ? "nowrap" : "wrap" }}>
-          {!mobile && <span className="muted" style={{ fontSize: 12 }}>Lentes:</span>}
-          {LENSES.map((l) => (
+          <div className="area-switch" role="tablist" aria-label="área do mundo">
+            <button role="tab" aria-selected={area === "universo"} className={area === "universo" ? "on" : ""}
+              onClick={() => { if (area !== "universo") navigate(`/worlds/${pid}`); }}>Universo</button>
+            <button role="tab" aria-selected={area === "manuscrito"} className={area === "manuscrito" ? "on" : ""}
+              onClick={() => { if (area !== "manuscrito") navigate(`/worlds/${pid}/manuscrito`); }}>Manuscrito</button>
+          </div>
+          {area === "universo" && !mobile && <span className="muted" style={{ fontSize: 12, marginLeft: 4 }}>Lentes:</span>}
+          {area === "universo" && LENSES.map((l) => (
             <button key={l.key} onClick={() => selectLens(l.key)} style={pill(onIndex && lens === l.key)}>{l.label}</button>
           ))}
           {!mobile && <span className="grow" />}
-          {SECTIONS.map((s) => (
+          {SECTIONS.filter((x) => area === "universo" || x.to === "agentes").map((s) => (
             <button key={s.to} onClick={() => navigate(`/worlds/${pid}/${s.to}`)} style={pill(seg === s.to)}>{s.label}</button>
           ))}
-          {!mobile && (
+          {!mobile && area === "universo" && (
             <button onClick={() => setImmersive((v) => !v)} title={immersive ? "mostrar contêineres" : "modo imersivo (esconde a lateral)"}
               style={{ padding: "5px 8px", background: immersive ? "var(--panel-2)" : "transparent" }}>
               <IconLayoutSidebar size={17} />
@@ -177,11 +187,13 @@ export function WorldShell() {
 
           <main style={{ minWidth: 0, position: "relative", display: "flex", flexDirection: "column" }}>
             <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
-              <ErrorBoundary key={onIndex ? `index:${lens}` : location.pathname}>
+              <ErrorBoundary key={area === "manuscrito" ? "manuscrito" : onIndex ? `index:${lens}` : location.pathname}>
                 <Routes>
                   <Route index element={<CanvasView projectId={pid!} projectName={project?.name ?? "Mundo"} lens={lens} onLens={setLens} />} />
                   <Route path="entries" element={<EntriesView projectId={pid!} />} />
                   <Route path="ia" element={<AIView projectId={pid!} />} />
+                  <Route path="agentes" element={<AgentsView projectId={pid!} />} />
+                  <Route path="manuscrito/:nodeId?" element={<ManuscriptView projectId={pid!} />} />
                 </Routes>
               </ErrorBoundary>
             </div>

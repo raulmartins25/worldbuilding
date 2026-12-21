@@ -17,7 +17,7 @@ import { FocusMode } from "./FocusMode";
 
 interface FullEntry {
   id: string; title: string; summary: string | null; type: string;
-  body: unknown; status: string; metadata: Record<string, unknown>;
+  body: unknown; status: string; metadata: Record<string, unknown>; aliases?: string[];
 }
 
 type Tab = "conteudo" | "detalhes" | "tags" | "refs" | "relacoes" | "entrevista";
@@ -56,6 +56,7 @@ export function EntryDrawer({ entryId, projectId, onClose }: { entryId: string; 
   const [tab, setTab] = useState<Tab>("conteudo");
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
+  const [aliases, setAliases] = useState("");
   const [status, setStatus] = useState<string>("draft");
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -76,6 +77,7 @@ export function EntryDrawer({ entryId, projectId, onClose }: { entryId: string; 
   async function reload() {
     const r = await api.get<{ entry: FullEntry }>(`/entries/${entryId}`);
     setEntry(r.entry); setTitle(r.entry.title); setSummary(r.entry.summary ?? ""); setStatus(r.entry.status);
+    setAliases((r.entry.aliases ?? []).join(", "));
   }
 
   useEffect(() => {
@@ -84,6 +86,7 @@ export function EntryDrawer({ entryId, projectId, onClose }: { entryId: string; 
       setTitle(r.entry.title);
       setSummary(r.entry.summary ?? "");
       setStatus(r.entry.status);
+      setAliases((r.entry.aliases ?? []).join(", "));
     });
   }, [entryId]);
 
@@ -96,7 +99,8 @@ export function EntryDrawer({ entryId, projectId, onClose }: { entryId: string; 
     if (!editor) return;
     setSaving(true);
     try {
-      await api.patch(`/entries/${entryId}`, { title, summary, status, body: editor.getJSON() });
+      const aliasList = [...new Set(aliases.split(/[,;\n]/).map((a) => a.trim()).filter(Boolean))];
+      await api.patch(`/entries/${entryId}`, { title, summary, status, aliases: aliasList, body: editor.getJSON() });
       setSavedAt(new Date().toLocaleTimeString());
     } finally {
       setSaving(false);
@@ -132,6 +136,8 @@ export function EntryDrawer({ entryId, projectId, onClose }: { entryId: string; 
         {tab === "conteudo" && (
           <div className="stack">
             <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Título" style={{ fontSize: 18, fontWeight: 700 }} />
+            <input value={aliases} onChange={(e) => setAliases(e.target.value)} title="separe por vírgula — o Manuscrito reconhece esses nomes no texto"
+              placeholder="Também chamado de… (apelidos, títulos, separados por vírgula)" style={{ fontSize: 13 }} />
             <textarea value={summary} onChange={(e) => setSummary(e.target.value)} placeholder="Resumo curto…" rows={2} />
             <div className="row">
               <span className="muted" style={{ fontSize: 13 }}>status:</span>
