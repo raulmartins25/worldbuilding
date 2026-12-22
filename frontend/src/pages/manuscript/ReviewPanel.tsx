@@ -78,8 +78,9 @@ export function ReviewPanel({
     return m;
   }, [comments]);
   const openCount = comments.filter((c) => c.status === "open").length;
+  const echoCount = comments.filter((c) => c.status === "open" && c.category === "troca espelhada").length;
   const visible = comments
-    .filter((c) => (filter === "all" || c.agent === filter) && (showClosed || c.status === "open"))
+    .filter((c) => (filter === "all" || (filter === "echo" ? c.category === "troca espelhada" : c.agent === filter)) && (showClosed || c.status === "open"))
     .sort((a, b) => a.position - b.position);
 
   function activate(c: ReviewComment) {
@@ -162,6 +163,11 @@ export function ReviewPanel({
                   <span className="rv-dot" style={{ background: AGENT_META[k]?.color }} /> {AGENT_META[k]?.label ?? k} <b>{n}</b>
                 </button>
               ))}
+              {echoCount > 0 && (
+                <button className={filter === "echo" ? "on" : ""} onClick={() => setFilter("echo")} title="Respostas que só confirmam, repetem ou completam a fala anterior">
+                  ↔ Trocas espelhadas <b>{echoCount}</b>
+                </button>
+              )}
             </div>
           )}
           {!running && comments.length > 0 && openCount === 0 && !showClosed && <p className="muted rv-small">Tudo tratado. 🎉</p>}
