@@ -4,6 +4,7 @@ import { z } from "zod";
 import { sql } from "../db/raw";
 import { httpError, requireProject } from "../lib/guard";
 import { AGENTS, AGENT_BY_KEY, MODELS } from "../lib/agents";
+import { DIALOGUE_RULE } from "../lib/dialogue";
 
 const MODEL_ID = /^[a-z0-9][\w.-]*\/[\w.:-]+$/i;
 
@@ -15,7 +16,7 @@ export async function agentRoutes(app: FastifyInstance) {
     await requireProject(req.user.sub, pid);
     const rows = await sql`SELECT agent_key, model, temperature, enabled, instructions FROM agent_settings WHERE project_id = ${pid}`;
     const saved = new Map(rows.map((r) => [r.agent_key as string, r]));
-    const [p] = await sql`SELECT style_guide FROM projects WHERE id = ${pid}`;
+    const [p] = await sql`SELECT style_guide, dialogue_rule FROM projects WHERE id = ${pid}`;
     const agents = AGENTS.map((a) => {
       const s = saved.get(a.key);
       return {
@@ -28,7 +29,7 @@ export async function agentRoutes(app: FastifyInstance) {
         instructions: (s?.instructions as string | null) ?? "",
       };
     });
-    return { agents, models: Object.values(MODELS), styleGuide: (p?.style_guide as string | null) ?? "" };
+    return { agents, models: Object.values(MODELS), styleGuide: (p?.style_guide as string | null) ?? "", dialogueRule: p?.dialogue_rule !== false, dialogueRuleText: DIALOGUE_RULE };
   });
 
   // model/temperature = null → volta ao padrão
@@ -56,6 +57,15 @@ export async function agentRoutes(app: FastifyInstance) {
       ON CONFLICT (project_id, agent_key) DO UPDATE SET model = EXCLUDED.model, temperature = EXCLUDED.temperature,
         enabled = EXCLUDED.enabled, instructions = EXCLUDED.instructions, updated_at = now()`;
     return { ok: true };
+  });
+
+  // regra "Diálogos sem eco" ligada/desligada neste mundo
+  app.put("/projects/:pid/dialogue-rule", async (req) => {
+    const { pid } = req.params as { pid: string };
+    await requireProject(req.user.sub, pid);
+    const { enabled } = z.object({ enabled: z.boolean() }).parse(req.body);
+    await sql`UPDATE projects SET dialogue_rule = ${enabled} WHERE id = ${pid}`;
+    return { ok: true, enabled };
   });
 
   app.put("/projects/:pid/style-guide", async (req) => {
