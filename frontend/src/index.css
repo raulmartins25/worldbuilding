@@ -662,3 +662,9 @@ body { overflow-x: hidden; }
 .nc-plan label > input, .nc-plan label > textarea, .nc-ready-head label > input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }
 .nc-words input { width: 110px !important; }
 .nc-check { display: flex !important; }
+
+/* ── regra Diálogos sem eco ── */
+.agents-rule-head { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; font-size: 14px; }
+.agents-rule-head input { width: auto; margin-top: 3px; }
+.agents-rule-toggle { align-self: flex-start; font-size: 12.5px; padding: 3px 10px; }
+.agents-rule-text { white-space: pre-wrap; font-family: var(--font-sans); font-size: 12.5px; line-height: 1.5; background: var(--panel-2); border-radius: 8px; padding: 10px 12px; margin: 0; }
