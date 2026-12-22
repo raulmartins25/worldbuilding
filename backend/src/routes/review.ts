@@ -10,7 +10,13 @@ import {
   REVIEW_AGENTS, type ReviewAgent, loadReviewContext, buildPrompt, estimateTokens, parseComments, anchorQuote, normMap, SEVERITY,
 } from "../lib/review";
 
-const STALE_MIN = 20; // rodada "rodando" há mais que isso = perdida (ex.: o servidor reiniciou)
+const STALE_MIN = 20;
+/** Junta as variações que os modelos usam ("eco", "espelhamento"…) numa categoria só, para filtrar. */
+const normCategory = (agent: string, tipo?: string) => {
+  const t = (tipo ?? "").toString().trim().slice(0, 60);
+  if (agent === "dialogue" && /espelh|\beco\b|ecos\b/i.test(t)) return "troca espelhada";
+  return t || null;
+}; // rodada "rodando" há mais que isso = perdida (ex.: o servidor reiniciou)
 
 async function nodeOf(userId: string, nodeId: string) {
   const [n] = await sql`
@@ -59,7 +65,7 @@ async function runReview(runId: string, projectId: string, nodeId: string, userI
         const sug = (c.sugestao ?? "").toString().trim();
         return {
           run_id: runId, project_id: projectId, node_id: nodeId, agent_key: key,
-          severity: SEVERITY(c.gravidade), category: (c.tipo ?? "").toString().slice(0, 60) || null,
+          severity: SEVERITY(c.gravidade), category: normCategory(key, c.tipo),
           quote: a?.quote ?? (c.trecho ? String(c.trecho).slice(0, 500) : null),
           message: String(c.problema).trim().slice(0, 2000),
           suggestion: sug && a && sug !== a.quote ? sug.slice(0, 3000) : null,
