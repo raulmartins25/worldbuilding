@@ -4,17 +4,18 @@ import { sql } from "../db/raw";
 import { AGENT_BY_KEY, MODELS } from "./agents";
 import { chatCall, type ChatMsg } from "./openai";
 import { httpError } from "./guard";
+import { DIALOGUE_RULE, DIALOGUE_RULE_AGENTS } from "./dialogue";
 
 export interface AgentConfig {
   key: string; name: string; model: string; fallback: string | null;
-  temperature: number; enabled: boolean; instructions: string; styleGuide: string;
+  temperature: number; enabled: boolean; instructions: string; styleGuide: string; dialogueRule: boolean;
 }
 
 export async function agentConfig(projectId: string, key: string): Promise<AgentConfig> {
   const def = AGENT_BY_KEY.get(key);
   if (!def) throw httpError(404, "agent_not_found");
   const [s] = await sql`SELECT model, temperature, enabled, instructions FROM agent_settings WHERE project_id = ${projectId} AND agent_key = ${key}`;
-  const [p] = await sql`SELECT style_guide FROM projects WHERE id = ${projectId}`;
+  const [p] = await sql`SELECT style_guide, dialogue_rule FROM projects WHERE id = ${projectId}`;
   return {
     key, name: def.name,
     model: (s?.model as string | null) || def.model,
@@ -23,6 +24,7 @@ export async function agentConfig(projectId: string, key: string): Promise<Agent
     enabled: s ? !!s.enabled : true,
     instructions: ((s?.instructions as string | null) ?? "").trim(),
     styleGuide: ((p?.style_guide as string | null) ?? "").trim(),
+    dialogueRule: p ? p.dialogue_rule !== false : true,
   };
 }
 
@@ -40,6 +42,7 @@ function estimateCost(model: string, tin: number, tout: number) {
 export function authorBlock(cfg: AgentConfig) {
   const parts: string[] = [];
   if (cfg.styleGuide) parts.push(`## Guia de Estilo do autor (siga sempre)\n${cfg.styleGuide}`);
+  if (cfg.dialogueRule && DIALOGUE_RULE_AGENTS.has(cfg.key)) parts.push(`## Regra de diálogo (siga sempre)\n${DIALOGUE_RULE}`);
   if (cfg.instructions) parts.push(`## Instruções extras do autor para você\n${cfg.instructions}`);
   return parts.join("\n\n");
 }
