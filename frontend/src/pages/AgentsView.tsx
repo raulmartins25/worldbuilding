@@ -124,11 +124,15 @@ export function AgentsView({ projectId }: { projectId: string }) {
   const [guideSaved, setGuideSaved] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const lastGuide = useRef("");
+  const [dlgRule, setDlgRule] = useState<boolean | null>(null);
+  const [dlgText, setDlgText] = useState("");
+  const [showDlg, setShowDlg] = useState(false);
   const [usage, setUsage] = useState<{ totalUsd: number; byAgent: Usage[] } | null>(null);
 
   async function load() {
-    const r = await api.get<{ agents: Agent[]; models: ModelInfo[]; styleGuide: string }>(`/projects/${projectId}/agents`);
+    const r = await api.get<{ agents: Agent[]; models: ModelInfo[]; styleGuide: string; dialogueRule?: boolean; dialogueRuleText?: string }>(`/projects/${projectId}/agents`);
     setAgents(r.agents); setModels(r.models); setGuide(r.styleGuide); lastGuide.current = r.styleGuide;
+    setDlgRule(r.dialogueRule ?? true); setDlgText(r.dialogueRuleText ?? "");
   }
   useEffect(() => { load().catch((e) => setErr(String(e?.message ?? e))); }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { api.get<{ totalUsd: number; byAgent: Usage[] }>(`/projects/${projectId}/ai-usage`).then(setUsage).catch(() => setUsage(null)); }, [projectId]);
@@ -166,6 +170,21 @@ export function AgentsView({ projectId }: { projectId: string }) {
             placeholder={"ex.:\n- Narrador em 3ª pessoa limitada, no passado.\n- Diálogos com travessão (—), sem aspas.\n- Evitar: \"de repente\", \"um arrepio percorreu\".\n- Magia nunca é explicada em termos científicos."} />
           {guideSaved && <div className="muted" style={{ fontSize: 12 }}>salvo às {guideSaved}</div>}
         </section>
+
+        {dlgRule !== null && (
+          <section className="agents-guide agents-rule">
+            <label className="agents-rule-head">
+              <input type="checkbox" checked={dlgRule} onChange={async (e) => {
+                const v = e.target.checked; setDlgRule(v);
+                try { await api.put(`/projects/${projectId}/dialogue-rule`, { enabled: v }); } catch (er) { setDlgRule(!v); setErr(String((er as Error)?.message ?? er)); }
+              }} />
+              <span><b>Diálogos sem eco</b> <span className="muted">— evita trocas mecânicas em que a resposta só confirma, repete ou completa a fala anterior</span></span>
+            </label>
+            <p className="muted">Entra na IA na seleção, no Escritor, no Editor-chefe e no revisor de Diálogo (que também recebe a lista de ecos que um programa encontra no texto). Não entra em "Corrigir português".</p>
+            <button className="agents-rule-toggle" onClick={() => setShowDlg((x) => !x)}>{showDlg ? "Esconder" : "Ver"} o texto da regra</button>
+            {showDlg && <pre className="agents-rule-text">{dlgText}</pre>}
+          </section>
+        )}
 
         {!agents && !err && <p className="muted">Carregando…</p>}
         {agents && GROUPS.map((g) => (
