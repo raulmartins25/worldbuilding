@@ -5,7 +5,7 @@ import { api } from "../lib/api";
 
 interface ModelInfo { id: string; label: string; vendor: string; price: [number, number]; note?: string; }
 interface Agent {
-  key: string; name: string; group: "escrita" | "revisao" | "memoria"; description: string; phase: number;
+  key: string; name: string; group: "escrita" | "revisao" | "memoria" | "fundacao"; description: string; phase: number;
   presets: string[]; defaultModel: string; fallback: string | null; defaultTemperature: number;
   model: string; customModel: boolean; temperature: number; enabled: boolean; instructions: string;
 }
@@ -14,11 +14,12 @@ const GROUPS: { key: Agent["group"]; title: string; hint: string }[] = [
   { key: "escrita", title: "Escrita", hint: "Quem escreve, planeja e reescreve." },
   { key: "revisao", title: "Sala de Revisão", hint: "Especialistas que comentam o texto — cada um olha uma coisa só." },
   { key: "memoria", title: "Memória do mundo", hint: "Mantém a bíblia e os resumos em dia depois de cada capítulo." },
+  { key: "fundacao", title: "Fundação do livro", hint: "Criar do zero: a entrevista guiada, as fichas de cada etapa, o esqueleto e o Consultor." },
 ];
 type AgentPatch = { model?: string | null; temperature?: number | null; enabled?: boolean; instructions?: string };
 
 const PHASE_LABEL: Record<number, string> = { 2: "entra na fase 2 (IA na seleção)", 3: "entra na fase 3 (Sala de Revisão)", 4: "entra na fase 4 (próximo capítulo)" };
-const ACTIVE_PHASE = 4; // fases já publicadas: agentes dessas fases estão em uso
+const ACTIVE_PHASE = 5; // fases já publicadas: agentes dessas fases estão em uso
 const REVIEW_WHERE = "em uso na aba Revisão do Manuscrito";
 const WHERE_ACTIVE: Record<string, string> = {
   selection: "em uso no Manuscrito (selecione um trecho)",
@@ -26,6 +27,7 @@ const WHERE_ACTIVE: Record<string, string> = {
   structure: REVIEW_WHERE, grammar: REVIEW_WHERE, repetition: REVIEW_WHERE,
   planner: "em uso em Próximo capítulo", writer: "em uso em Próximo capítulo", chief_editor: "em uso em Próximo capítulo",
   archivist: "em uso depois de aprovar um capítulo novo", summarizer: "completa resumos que faltam antes de planejar",
+  interviewer: "em uso na Fundação (mundos criados do zero)", architect: "em uso na Fundação", outliner: "em uso na Fundação (esqueleto)", consultant: "em uso na Fundação (Consultor)",
 };
 
 interface Usage { agent_key: string; calls: number; failures: number; cost_usd: number; }
