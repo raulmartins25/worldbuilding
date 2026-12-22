@@ -14,6 +14,7 @@ import { ContainerTree } from "./ContainerTree";
 import { BatchImportModal } from "./BatchImportModal";
 import { WorldWizard } from "./WorldWizard";
 import { ManuscriptView } from "./manuscript/ManuscriptView";
+import { FoundationView } from "./foundation/FoundationView";
 import { NextChapterView } from "./manuscript/NextChapterView";
 import { AgentsView } from "./AgentsView";
 
@@ -58,7 +59,13 @@ export function WorldShell() {
 
   const seg = (location.pathname.split(`/worlds/${pid}`)[1] ?? "").replace(/^\//, "");
   const onIndex = seg === "";
-  const area: "universo" | "manuscrito" = seg.startsWith("manuscrito") ? "manuscrito" : "universo";
+  const area: "universo" | "manuscrito" | "fundacao" = seg.startsWith("manuscrito") ? "manuscrito" : seg.startsWith("fundacao") ? "fundacao" : "universo";
+  const fullHeight = area === "manuscrito" || area === "fundacao";
+  const [hasFoundation, setHasFoundation] = useState(false);
+  useEffect(() => {
+    if (!pid) return;
+    api.get<{ foundation: unknown }>(`/projects/${pid}/foundation`).then((r) => setHasFoundation(!!r.foundation)).catch(() => setHasFoundation(false));
+  }, [pid]);
 
   const selectLens = (l: Lens) => { setLens(l); if (!onIndex) navigate(`/worlds/${pid}`); };
 
@@ -136,6 +143,10 @@ export function WorldShell() {
         {/* barra de lentes (rolagem horizontal no mobile) */}
         <div className="row no-scrollbar" style={{ padding: "8px 12px", borderBottom: "1px solid var(--border)", background: "var(--panel)", flexShrink: 0, gap: 6, flexWrap: mobile ? "nowrap" : "wrap" }}>
           <div className="area-switch" role="tablist" aria-label="área do mundo">
+            {hasFoundation && (
+              <button role="tab" aria-selected={area === "fundacao"} className={area === "fundacao" ? "on" : ""}
+                onClick={() => { if (area !== "fundacao") navigate(`/worlds/${pid}/fundacao`); }}>Fundação</button>
+            )}
             <button role="tab" aria-selected={area === "universo"} className={area === "universo" ? "on" : ""}
               onClick={() => { if (area !== "universo") navigate(`/worlds/${pid}`); }}>Universo</button>
             <button role="tab" aria-selected={area === "manuscrito"} className={area === "manuscrito" ? "on" : ""}
@@ -179,21 +190,22 @@ export function WorldShell() {
           )}
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: showDock ? "224px 1fr" : "1fr", gridTemplateRows: area === "manuscrito" ? "minmax(0, 1fr)" : undefined, flex: 1, minHeight: 0 }}>
+        <div style={{ display: "grid", gridTemplateColumns: showDock ? "224px 1fr" : "1fr", gridTemplateRows: fullHeight ? "minmax(0, 1fr)" : undefined, flex: 1, minHeight: 0 }}>
           {showDock && (
             <aside style={{ background: "var(--panel)", borderRight: "1px solid var(--border)", padding: "10px 12px", display: "flex", flexDirection: "column", minHeight: 0 }}>
               {sidebarInner}
             </aside>
           )}
 
-          <main style={{ minWidth: 0, minHeight: area === "manuscrito" ? 0 : undefined, position: "relative", display: "flex", flexDirection: "column" }}>
+          <main style={{ minWidth: 0, minHeight: fullHeight ? 0 : undefined, position: "relative", display: "flex", flexDirection: "column" }}>
             <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
-              <ErrorBoundary key={area === "manuscrito" ? "manuscrito" : onIndex ? `index:${lens}` : location.pathname}>
+              <ErrorBoundary key={area === "manuscrito" ? "manuscrito" : area === "fundacao" ? location.pathname : onIndex ? `index:${lens}` : location.pathname}>
                 <Routes>
                   <Route index element={<CanvasView projectId={pid!} projectName={project?.name ?? "Mundo"} lens={lens} onLens={setLens} />} />
                   <Route path="entries" element={<EntriesView projectId={pid!} />} />
                   <Route path="ia" element={<AIView projectId={pid!} />} />
                   <Route path="agentes" element={<AgentsView projectId={pid!} />} />
+                  <Route path="fundacao/:stage?" element={<FoundationView projectId={pid!} />} />
                   <Route path="manuscrito/novo-capitulo/:jobId?" element={<NextChapterView projectId={pid!} />} />
                   <Route path="manuscrito/:nodeId?" element={<ManuscriptView projectId={pid!} />} />
                 </Routes>
