@@ -2,6 +2,7 @@
 // leitura da resposta (JSON) e ancoragem de cada comentário no trecho exato do texto.
 import { sql } from "../db/raw";
 import { citedEntries, entityBrief } from "./storyContext";
+import { echoReport } from "./dialogue";
 
 export const REVIEW_AGENTS = ["continuity", "world_rules", "dialogue", "prose", "structure", "grammar", "repetition"] as const;
 export type ReviewAgent = (typeof REVIEW_AGENTS)[number];
@@ -190,7 +191,9 @@ const ROLE: Record<ReviewAgent, { intro: string; max: number; sug: "sempre" | "o
   dialogue: { max: 15, sug: "opcional", intro:
     "Você é o revisor de DIÁLOGOS de um romance em português do Brasil. Avalie: a voz de cada personagem é coerente com a ficha e diferente das outras? " +
     "As falas soam naturais em voz alta? Há exposição forçada (\"como você sabe…\"), personagens explicando o que o outro já sabe, discursos longos demais, " +
-    "tags de fala cheias de advérbios ou verbos rebuscados no lugar de \"disse\", formatação do travessão (—) fora do padrão brasileiro. Na sugestão, reescreva a fala." },
+    "tags de fala cheias de advérbios ou verbos rebuscados no lugar de \"disse\", formatação do travessão (—) fora do padrão brasileiro. Na sugestão, reescreva a fala. " +
+    "Dê atenção especial às trocas espelhadas (resposta que só confirma, repete ou completa a fala anterior): use \"tipo\": \"troca espelhada\" para elas, " +
+    "cite a resposta no trecho e reescreva a interação na sugestão — mas não comente quando a repetição ou a resposta curta for voz intencional do personagem." },
   prose: { max: 15, sug: "opcional", intro:
     "Você é o revisor de PROSA E ESTILO de um romance em português do Brasil. Aponte: ritmo travado ou monótono (frases todas do mesmo tamanho), " +
     "clichês, excesso de adjetivos e advérbios, contar em vez de mostrar em momentos que pedem cena, quebra de ponto de vista (pensamentos de quem não é o narrador), " +
@@ -215,7 +218,7 @@ export function buildPrompt(agent: ReviewAgent, ctx: ReviewContext, author: stri
   const blocks: (string | false)[] = [`## Onde estamos\n${ctx.where}`];
   if (agent === "continuity") blocks.push(ctx.previous && `## O que aconteceu antes (resumos)\n${ctx.previous}`, ctx.cited && `## Fichas do mundo citadas\n${ctx.cited}`, ctx.rules && `## Regras do mundo\n${ctx.rules}`);
   if (agent === "world_rules") blocks.push(ctx.rules && `## Regras do mundo\n${ctx.rules}`, ctx.cited && `## Fichas citadas\n${ctx.cited}`);
-  if (agent === "dialogue") blocks.push(ctx.characters && `## Personagens citados\n${ctx.characters}`);
+  if (agent === "dialogue") blocks.push(ctx.characters && `## Personagens citados\n${ctx.characters}`, `## Ecos detectados automaticamente\n${echoReport(ctx.text)}`);
   if (agent === "structure") blocks.push(ctx.previous && `## O que aconteceu antes (resumos)\n${ctx.previous}`, ctx.next && `## O que vem depois\n${ctx.next}`);
   if (agent === "repetition") blocks.push(`## Contagem automática\n${repetitionReport(ctx.text)}`);
   blocks.push(`## TEXTO A REVISAR (${ctx.kind} "${ctx.title}")\n${ctx.text}`);
