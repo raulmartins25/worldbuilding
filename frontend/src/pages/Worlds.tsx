@@ -10,6 +10,7 @@ export function Worlds() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
 
   async function load() {
     const r = await api.get<{ projects: Project[] }>("/projects");
@@ -33,6 +34,18 @@ export function Worlds() {
     }
   }
 
+  // mundo novo com a Fundação (entrevista guiada para criar o livro do zero)
+  async function createFromScratch() {
+    if (!name.trim()) { setErr("Dê um nome (provisório) ao mundo primeiro."); return; }
+    setBusy(true); setErr(null);
+    try {
+      const r = await api.post<{ project: Project }>("/projects", { name });
+      await api.post(`/projects/${r.project.id}/foundation`, {});
+      setName("");
+      navigate(`/worlds/${r.project.id}/fundacao`);
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  }
+
   return (
     <div style={{ maxWidth: 880, margin: "0 auto", padding: "2rem 1rem" }}>
       <div className="row">
@@ -44,7 +57,12 @@ export function Worlds() {
       <form className="row" style={{ marginTop: "1.5rem" }} onSubmit={createWorld}>
         <input className="grow" placeholder="Nome do novo mundo…" value={name} onChange={(e) => setName(e.target.value)} />
         <button className="primary" disabled={busy}>Criar</button>
+        <button type="button" className="primary" disabled={busy} onClick={() => void createFromScratch()}
+          title="Uma entrevista guiada monta premissa, mundo, linguística, personagens, storyline e o esqueleto de capítulos antes de escrever">
+          ✨ Criar do zero com IA
+        </button>
       </form>
+      {err && <p style={{ color: "var(--danger)", fontSize: 13 }}>{err}</p>}
 
       <div className="stack" style={{ marginTop: "1.5rem" }}>
         {projects.length === 0 && <p className="muted">Nenhum mundo ainda. Crie o primeiro acima.</p>}
