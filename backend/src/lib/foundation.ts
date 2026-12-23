@@ -63,6 +63,7 @@ export function commentMessages(cfg: AgentConfig, dg: string, stageTitle: string
       "risco de clichê, de poder conveniente ou de enredo fácil; e o que falta para ela render cenas. Seja direto e específico a este livro, sem elogios vazios.",
     "Depois ofereça UMA versão melhorada que mantenha a ideia e as palavras-chave do autor, só mais concreta, mais coerente e mais ligada ao resto do livro. " +
       "Se a resposta já estiver ótima, diga isso e deixe versao_sugerida vazia.",
+    "Seja enxuto: no máximo 3 alertas de 1 frase cada; a versão sugerida com no máximo 150 palavras.",
     `${JSON_ONLY} Formato: {"combina":"alta|media|baixa","comentario":"2 a 4 frases","alertas":["conflito ou risco, citando o que já foi decidido"],"versao_sugerida":"…"}`,
     authorBlock({ ...cfg, dialogueRule: false }),
   ].join("\n\n");
