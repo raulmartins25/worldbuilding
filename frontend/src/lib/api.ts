@@ -14,6 +14,17 @@ export class ApiError extends Error {
   }
 }
 
+/** Resposta de erro que não veio da API (ex.: página HTML do proxy): vira uma mensagem legível. */
+function friendlyText(status: number, body: string): string {
+  const t = body.trim();
+  if (!t || t.startsWith("<") || t.length > 300) {
+    return status >= 500 || status === 0
+      ? `O servidor não respondeu agora (erro ${status}). Espere alguns segundos e tente de novo.`
+      : `Não deu certo (erro ${status}). Tente de novo.`;
+  }
+  return t;
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};
   const token = tokenStore.get();
@@ -33,7 +44,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     : await res.text();
 
   if (!res.ok) {
-    const message = (data && typeof data === "object" && "error" in data ? data.error : String(data)) as string;
+    const message = (data && typeof data === "object" && "error" in data ? data.error : friendlyText(res.status, String(data))) as string;
     if (res.status === 401) tokenStore.clear();
     throw new ApiError(res.status, message || "request_failed");
   }
@@ -59,7 +70,10 @@ export async function streamPost(path: string, body: unknown, onEvent: (e: Strea
   const res = await fetch(`${BASE}${path}`, { method: "POST", headers, body: JSON.stringify(body) });
   if (!res.ok || !res.body) {
     if (res.status === 401) tokenStore.clear();
-    throw new ApiError(res.status, "stream_failed");
+    const raw = await res.text().catch(() => "");
+    let msg = "";
+    try { msg = (JSON.parse(raw) as { error?: string }).error ?? ""; } catch { msg = friendlyText(res.status, raw); }
+    throw new ApiError(res.status, msg || "stream_failed");
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
