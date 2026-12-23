@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { sql } from "../db/raw";
 import { httpError, requireProject } from "../lib/guard";
-import { agentConfig, runAgent } from "../lib/agentRunner";
+import { agentConfig, runAgent, type AgentConfig } from "../lib/agentRunner";
 import { MODELS } from "../lib/agents";
 import {
   STAGES, STAGE_ORDER, STAGE_TITLES, STRUCTURES, STRUCTURE_BY_KEY, CHAR_ROLES, stageQuestions, type FQuestion,
@@ -24,6 +24,21 @@ function parseJson<T>(raw: string): T {
   const a = t.indexOf("{"), b = t.lastIndexOf("}");
   if (a >= 0 && b > a) t = t.slice(a, b + 1);
   try { return JSON.parse(t) as T; } catch { throw httpError(502, "A IA não respondeu no formato esperado. Tente de novo."); }
+}
+
+/** Chama o agente e garante JSON válido: se a resposta vier cortada (limite de tokens) ou fora do formato,
+ *  tenta de novo uma vez, com mais espaço e pedindo concisão. O custo devolvido soma as duas chamadas. */
+type AgentMsgs = Parameters<typeof runAgent>[1];
+type AgentMeta = Parameters<typeof runAgent>[2];
+async function runJsonAgent(cfg: AgentConfig, msgs: AgentMsgs, meta: AgentMeta) {
+  const first = await runAgent(cfg, msgs, meta);
+  try { parseJson(first.text); return first; } catch { /* tenta de novo abaixo */ }
+  const max = meta.maxTokens ?? 4000;
+  const cut = (first.tokensOut ?? 0) >= max * 0.95;
+  const [sys, ...rest] = msgs;
+  const again = [{ ...sys, content: `${sys.content}\n\nIMPORTANTE: a resposta anterior ${cut ? "ficou longa demais e foi cortada" : "não veio em JSON válido"}. Seja mais conciso e devolva SOMENTE o JSON completo e válido, sem texto antes ou depois.` }, ...rest] as AgentMsgs;
+  const second = await runAgent(cfg, again, { ...meta, action: `${meta.action}_retry`, maxTokens: cut ? Math.min(max * 2, 32000) : max });
+  return { ...second, costUsd: (first.costUsd ?? 0) + (second.costUsd ?? 0) };
 }
 
 async function loadF(userId: string, pid: string): Promise<FRow> {
@@ -146,7 +161,7 @@ async function runBuild(f: FRow, stage: string, userId: string) {
     const answers = await answersOf(f.id);
     const dg = digest(answers, { only: BUILD_SCOPE[stage] });
     const cfg = await agentConfig(f.project_id, "architect");
-    const r = await runAgent(cfg, buildMessages(cfg, stage, dg), { projectId: f.project_id, userId, action: `foundation_build_${stage}`, maxTokens: 14000 });
+    const r = await runJsonAgent(cfg, buildMessages(cfg, stage, dg), { projectId: f.project_id, userId, action: `foundation_build_${stage}`, maxTokens: 14000 });
     const out = parseJson<{ guia_estilo?: string; guia_nomes?: string; fichas?: Ficha[]; relacoes?: { de?: string; para?: string; tipo?: string }[]; storyline?: string; momentos?: { chave?: string; resumo?: string }[] }>(r.text);
     const [proj] = await sql`SELECT user_id, style_guide FROM projects WHERE id = ${f.project_id}`;
     const ids = await upsertEntries(f.project_id, proj.user_id as string, out.fichas ?? [], `Fundação — ${STAGE_TITLES[stage]}`);
@@ -167,7 +182,7 @@ async function runOutline(f: FRow, chapters: number, userId: string) {
     const answers = await answersOf(f.id);
     const cfg = await agentConfig(f.project_id, "outliner");
     const structure = f.structure ? STRUCTURE_BY_KEY.get(f.structure) : undefined;
-    const r = await runAgent(cfg, outlineMessages(cfg, digest(answers, { max: 40000 }), structure, String(f.data?.storyline ?? ""), chapters),
+    const r = await runJsonAgent(cfg, outlineMessages(cfg, digest(answers, { max: 40000 }), structure, String(f.data?.storyline ?? ""), chapters),
       { projectId: f.project_id, userId, action: "foundation_outline", maxTokens: Math.min(32000, 1500 + chapters * 450) });
     const out = parseJson<{ capitulos?: unknown[] }>(r.text);
     const caps = (out.capitulos ?? []).filter(Boolean).slice(0, 120).map((c: any, i: number) => ({
@@ -189,7 +204,7 @@ async function runReview(f: FRow, userId: string) {
     const answered = answers.filter((a) => a.qkey.endsWith(".nome") && a.status === "answered" && a.choice).map((a) => a.choice!.split(/\s+—\s+/)[0].trim());
     const clashes = nameClashes([...names, ...answered]);
     const extra = clashes.length ? `\n\n## Nomes parecidos detectados pelo programa\n${clashes.map((c) => `- ${c.a} × ${c.b} (${c.motivo})`).join("\n")}` : "";
-    const r = await runAgent(cfg, consultantMessages(cfg, digest(answers, { max: 40000 }) + extra, outline), { projectId: f.project_id, userId, action: "foundation_review", maxTokens: 8000 });
+    const r = await runJsonAgent(cfg, consultantMessages(cfg, digest(answers, { max: 40000 }) + extra, outline), { projectId: f.project_id, userId, action: "foundation_review", maxTokens: 12000 });
     const out = parseJson<{ pendencias?: unknown[] }>(r.text);
     const items = (out.pendencias ?? []).slice(0, 20).map((p: any) => ({
       etapa: STAGE_ORDER.includes(p.etapa) ? p.etapa : "premissa", gravidade: ["alta", "media", "baixa"].includes(p.gravidade) ? p.gravidade : "media",
@@ -300,8 +315,8 @@ export async function foundationRoutes(app: FastifyInstance) {
     const usedNames = all.filter((a) => a.qkey.endsWith(".nome") && a.choice).map((a) => a.choice!.split(/\s+—\s+/)[0]);
     const dg = digest(all) + (q.type === "names" ? `\n\nNomes já usados: ${[...taken, ...usedNames].join(", ") || "(nenhum)"}` : "");
     const cfg = await agentConfig(pid, "interviewer");
-    const r = await runAgent(cfg, optionsMessages(cfg, dg, STAGE_TITLES[b.stage] ?? b.stage, q, { exclude: b.exclude, mix: b.mix, surprise: b.surprise, linguistics: ling }),
-      { projectId: pid, userId: req.user.sub, action: "foundation_options", maxTokens: 2500 });
+    const r = await runJsonAgent(cfg, optionsMessages(cfg, dg, STAGE_TITLES[b.stage] ?? b.stage, q, { exclude: b.exclude, mix: b.mix, surprise: b.surprise, linguistics: ling }),
+      { projectId: pid, userId: req.user.sub, action: "foundation_options", maxTokens: 4000 });
     const parsed = parseJson<{ options?: unknown[]; recomendada?: unknown; motivo?: unknown }>(r.text);
     const opts = (parsed.options ?? []).map((o) => String(o).trim()).filter(Boolean).slice(0, 6);
     if (!opts.length) throw httpError(502, "A IA não trouxe opções. Tente de novo.");
@@ -326,8 +341,8 @@ export async function foundationRoutes(app: FastifyInstance) {
     if (!q) throw httpError(404, "Pergunta não encontrada.");
     const all = (await answersOf(f.id)).filter((a) => !(a.stage === b.stage && a.qkey === b.qkey));
     const cfg = await agentConfig(pid, "interviewer");
-    const r = await runAgent(cfg, commentMessages(cfg, digest(all), STAGE_TITLES[b.stage] ?? b.stage, q, b.draft),
-      { projectId: pid, userId: req.user.sub, action: "foundation_comment", maxTokens: 1800 });
+    const r = await runJsonAgent(cfg, commentMessages(cfg, digest(all), STAGE_TITLES[b.stage] ?? b.stage, q, b.draft),
+      { projectId: pid, userId: req.user.sub, action: "foundation_comment", maxTokens: 4000 });
     const out = parseJson<{ combina?: string; comentario?: string; alertas?: unknown[]; versao_sugerida?: string }>(r.text);
     if (!out.comentario) throw httpError(502, "A IA não trouxe um comentário. Tente de novo.");
     const comment = {
@@ -381,8 +396,8 @@ export async function foundationRoutes(app: FastifyInstance) {
     if (!mine.some((a) => a.status === "answered")) throw httpError(400, "Responda algumas perguntas da etapa antes de aprofundar.");
     const cfg = await agentConfig(pid, "interviewer");
     const asked = stageQuestions(stage, "completo", f.extra_cast ?? [], f.structure).map((q) => q.q).concat(mine.map((a) => a.question));
-    const r = await runAgent(cfg, followupMessages(cfg, digest(all), STAGE_TITLES[stage], asked, Math.min(3, left)),
-      { projectId: pid, userId: req.user.sub, action: "foundation_followups", maxTokens: 2000 });
+    const r = await runJsonAgent(cfg, followupMessages(cfg, digest(all), STAGE_TITLES[stage], asked, Math.min(3, left)),
+      { projectId: pid, userId: req.user.sub, action: "foundation_followups", maxTokens: 3000 });
     const list = (parseJson<{ perguntas?: { pergunta?: string; por_que?: string }[] }>(r.text).perguntas ?? []).filter((p) => p?.pergunta).slice(0, Math.min(3, left));
     for (const [i, p] of list.entries()) {
       await sql`INSERT INTO foundation_answers (foundation_id, stage, qkey, question, why, kind, status, position)
@@ -395,8 +410,8 @@ export async function foundationRoutes(app: FastifyInstance) {
     const { pid } = req.params as { pid: string };
     const f = await loadF(req.user.sub, pid);
     const cfg = await agentConfig(pid, "interviewer");
-    const r = await runAgent(cfg, recommendMessages(cfg, digest(await answersOf(f.id), { only: ["semente", "premissa", "personagens"] }), STRUCTURES),
-      { projectId: pid, userId: req.user.sub, action: "foundation_recommend", maxTokens: 800 });
+    const r = await runJsonAgent(cfg, recommendMessages(cfg, digest(await answersOf(f.id), { only: ["semente", "premissa", "personagens"] }), STRUCTURES),
+      { projectId: pid, userId: req.user.sub, action: "foundation_recommend", maxTokens: 1500 });
     const out = parseJson<{ estrutura?: string; motivo?: string }>(r.text);
     const rec = { key: STRUCTURE_BY_KEY.has(String(out.estrutura)) ? out.estrutura : "three_act", motivo: String(out.motivo ?? "").slice(0, 600) };
     await setData(f.id, "recommendation", rec);
@@ -498,7 +513,7 @@ export async function foundationRoutes(app: FastifyInstance) {
       ...all.filter((a) => a.qkey.endsWith(".nome") && a.choice).map((a) => a.choice!.split(/\s+—\s+/)[0]),
     ];
     const cfg = await agentConfig(pid, "interviewer");
-    const r = await runAgent(cfg, namesMessages(cfg, rules, b.kind, b.count, taken.slice(0, 200), b.culture), { projectId: pid, userId: req.user.sub, action: "foundation_names", maxTokens: 2500 });
+    const r = await runJsonAgent(cfg, namesMessages(cfg, rules, b.kind, b.count, taken.slice(0, 200), b.culture), { projectId: pid, userId: req.user.sub, action: "foundation_names", maxTokens: 3500 });
     const list = (parseJson<{ nomes?: { nome?: string; nota?: string }[] }>(r.text).nomes ?? []).filter((n) => n?.nome).map((n) => ({ nome: String(n.nome).trim(), nota: String(n.nota ?? "").trim() }));
     const clashSet = new Set(nameClashes([...taken, ...list.map((n) => n.nome)]).flatMap((c) => [c.a, c.b]).filter((n) => !taken.includes(n)));
     return { names: list.map((n) => ({ ...n, parecido: clashSet.has(n.nome.split(/\s+/)[0]) })), costUsd: r.costUsd };
