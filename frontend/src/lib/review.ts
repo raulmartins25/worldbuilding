@@ -28,6 +28,7 @@ export const AGENT_META: Record<string, { label: string; color: string }> = {
   structure: { label: "Estrutura", color: "#0f6e56" },
   grammar: { label: "Gramática", color: "#4b5563" },
   repetition: { label: "Repetição", color: "#a16207" },
+  critic: { label: "Leitor crítico", color: "#be185d" },
 };
 export const SEVERITY_LABEL: Record<Severity, string> = { alta: "importante", media: "atenção", baixa: "sugestão" };
 
