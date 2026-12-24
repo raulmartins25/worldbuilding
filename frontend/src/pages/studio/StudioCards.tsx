@@ -1,7 +1,9 @@
 // Cartões que aparecem nas respostas do Condutor: pergunta com opções, amostras de voz, nomes, contradições,
 // resumo de fase e o que foi gravado na bíblia naquela resposta.
-import { Fragment, useState, type ReactNode } from "react";
-import { IconStarFilled, IconCheck, IconArrowBackUp, IconX, IconPencil, IconClock, IconWand, IconAlertTriangle, IconUsers } from "@tabler/icons-react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+import { api } from "../../lib/api";
+import { IconStarFilled, IconCheck, IconArrowBackUp, IconX, IconPencil, IconClock, IconWand, IconAlertTriangle, IconUsers, IconLoader2, IconLayoutList } from "@tabler/icons-react";
 import type { Applied, Card, Conflict, NameSug, Question, Sample, SendKind } from "./types";
 
 const L = (i: number) => String.fromCharCode(65 + i);
@@ -162,6 +164,35 @@ export function RecordChips({ recs, onAct }: { recs: Applied[]; onAct: (id: stri
           </span>
         );
       })}
+    </div>
+  );
+}
+
+/** Tarefa do Arquiteto ou do Diretor de elenco pedida pelo Condutor: acompanha até terminar e leva à tela Roteiro. */
+export function TaskCard({ t, projectId }: { t: NonNullable<Card["tarefa"]>; projectId: string }) {
+  const [job, setJob] = useState<{ status: string; result: any; error: string | null } | null>(null);
+  useEffect(() => {
+    if (!t.id) return;
+    let stop = false;
+    const tick = async () => {
+      try { const r = await api.get<{ job: { status: string; result: any; error: string | null } }>(`/projects/${projectId}/outline/jobs/${t.id}`); if (!stop) setJob(r.job); if (r.job.status === "running" && !stop) window.setTimeout(tick, 3000); }
+      catch { if (!stop) window.setTimeout(tick, 6000); }
+    };
+    void tick();
+    return () => { stop = true; };
+  }, [t.id, projectId]);
+  const aba = t.kind === "arco" ? "arco" : t.kind === "elenco" ? "elenco" : "capitulos";
+  const r = job?.result;
+  const summary = !r ? "" : t.kind === "arco" ? `${r.momentos} momentos, ${r.capitulos_total} capítulos sugeridos` : t.kind === "capitulos" ? `${r.capitulos} capítulos, ${r.segredos} segredos, ${r.promessas} promessas`
+    : t.kind === "cenas" ? `${r.cenas} cenas nos capítulos ${(r.capitulos ?? []).join(", ")}` : `${(r.candidatos ?? []).length} candidatos`;
+  return (
+    <div className="st-task">
+      <div className="st-q-what"><IconLayoutList size={14} /> {t.label}</div>
+      {t.error ? <div className="st-small" style={{ color: "var(--danger)" }}>{t.error}</div>
+        : !job || job.status === "running" ? <div className="st-small muted"><IconLoader2 size={13} className="spin" /> {t.kind === "elenco" ? "O Diretor de elenco" : "O Arquiteto"} está trabalhando (pode levar alguns minutos)…</div>
+        : job.status === "failed" ? <div className="st-small" style={{ color: "var(--danger)" }}>Não deu certo: {job.error}</div>
+        : <div className="st-small"><IconCheck size={13} /> Pronto: {summary}.{r?.checagens?.length ? ` ${r.checagens.length} checagens do Arquiteto.` : ""}</div>}
+      <Link className="nc-btn-link" to={`/worlds/${projectId}/criacao/roteiro?aba=${aba}`}>Abrir no Roteiro para revisar e aprovar</Link>
     </div>
   );
 }
