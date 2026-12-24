@@ -80,7 +80,7 @@ export async function assistRoutes(app: FastifyInstance) {
       "- Evite clichês e vícios de texto de IA: nada de \"um arrepio percorreu sua espinha\", \"o peso das palavras\", tríades de adjetivos, frases de efeito no fim de cada parágrafo.",
       "- Responda SOMENTE com o texto final, sem comentários, títulos, aspas em volta ou Markdown. Separe parágrafos com uma linha em branco.",
       b.action === "variants" ? `- Separe as 3 versões com uma linha contendo apenas ${SEP}.` : "",
-      authorBlock(b.action === "fix" ? { ...cfg, dialogueRule: false } : cfg), // corrigir português não mexe no estilo
+      authorBlock(b.action === "fix" ? { ...cfg, dialogueRule: false, learnedRules: "" } : cfg), // corrigir português não mexe no estilo
     ].filter(Boolean).join("\n");
 
     const user = [
