@@ -116,3 +116,5 @@
   .rt-pres-e { grid-template-columns: 1fr 1fr; }
   .rt-ch-tags { display: none; }
 }
+
+.rt-change { display: flex; flex-direction: column; gap: 4px; }
