@@ -319,7 +319,7 @@ export function normalizeArchive(p: Partial<ArchiveProposal>): ArchiveProposal {
 
 export interface ReviewItem { agent: string; agentLabel: string; severity: string; quote: string | null; message: string; suggestion: string | null; }
 const AGENT_LABEL: Record<string, string> = {
-  continuity: "Continuidade", world_rules: "Regras do mundo", dialogue: "Diálogo", prose: "Prosa", structure: "Estrutura", grammar: "Gramática", repetition: "Repetição",
+  continuity: "Continuidade", world_rules: "Regras do mundo", dialogue: "Diálogo", prose: "Prosa", structure: "Estrutura", grammar: "Gramática", repetition: "Repetição", critic: "Leitor crítico",
 };
 
 async function loadJob(id: string) {
