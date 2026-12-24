@@ -36,7 +36,7 @@ async function expireStale(where: { id?: string; projectId?: string }) {
 
 const PLAN_STEPS = [{ key: "summarizer", label: "Memória da história", status: "pending" }, { key: "planner", label: "Planejador", status: "pending" }];
 const LABEL: Record<string, string> = {
-  continuity: "Continuidade", world_rules: "Regras do mundo", dialogue: "Diálogo", prose: "Prosa", structure: "Estrutura", grammar: "Gramática", repetition: "Repetição",
+  continuity: "Continuidade", world_rules: "Regras do mundo", dialogue: "Diálogo", prose: "Prosa", structure: "Estrutura", grammar: "Gramática", repetition: "Repetição", critic: "Leitor crítico",
 };
 
 export interface NewJob {
