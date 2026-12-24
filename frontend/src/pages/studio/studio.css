@@ -153,3 +153,12 @@
   .st-conflict-grid { grid-template-columns: 1fr; }
   .st-bubble { max-width: 88%; }
 }
+
+.st-note-wrap { display: flex; flex-direction: column; gap: 6px; }
+.st-impact { border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); border-left: 3px solid var(--warn); border-radius: 12px; padding: 10px 14px; background: var(--panel); display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; }
+.st-impact-item { border-top: 1px solid var(--border); padding-top: 7px; display: flex; flex-direction: column; gap: 4px; }
+.st-impact-item.st-aplicado, .st-impact-item.st-ignorado, .st-impact-item.st-na_revisão { opacity: .6; }
+.st-impact-head { display: flex; align-items: center; gap: 7px; }
+.st-impact-head em { font-size: 11.5px; color: var(--muted); }
+.st-impact-tipo { font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 99px; background: var(--panel-2); white-space: nowrap; }
+.st-impact-fix { font-size: 12.5px; color: var(--muted); background: var(--bg); padding: 6px 8px; border-radius: 8px; }
