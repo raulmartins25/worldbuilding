@@ -3,6 +3,8 @@
 import { sql } from "../db/raw";
 import { agentConfig, authorBlock, runAgent, type AgentConfig } from "./agentRunner";
 import { citedEntries, entityBrief } from "./storyContext";
+import { normalizeBrief, sceneBriefText, type SceneBrief } from "./outline";
+import { continuityFor, promisesText, secretsText } from "./outlineJobs";
 import { MODELS } from "./agents";
 import {
   buildPrompt, parseComments, anchorQuote, normMap, SEVERITY, REVIEW_AGENTS, type ReviewAgent, type ReviewContext,
@@ -12,11 +14,12 @@ import {
 
 export interface Brief {
   title?: string; goal: string; words: number; povEntryId?: string | null; povTitle?: string | null;
-  notes?: string; reviewers: ReviewAgent[];
+  notes?: string; reviewers: ReviewAgent[]; outlineChapterId?: string | null;
 }
 export interface PlanScene {
   titulo: string; pov?: string; onde?: string; objetivo?: string; conflito?: string; virada?: string;
   batidas?: string[]; personagens?: string[]; palavras?: number;
+  roteiro?: SceneBrief;   // roteiro completo da cena (quando o capítulo vem da Estrutura)
 }
 export interface Plan { titulo: string; logline: string; cenas: PlanScene[]; fios?: string[]; gancho?: string; }
 
@@ -82,6 +85,7 @@ export function normalizePlan(p: Partial<Plan>, words: number): Plan {
     batidas: Array.isArray(c.batidas) ? c.batidas.map((b) => String(b).slice(0, 600)).filter(Boolean).slice(0, 15) : [],
     personagens: Array.isArray(c.personagens) ? c.personagens.map((b) => String(b).slice(0, 120)).slice(0, 15) : [],
     palavras: Math.max(150, Math.min(6000, Math.round(Number(c.palavras) || 0) || 0)),
+    ...(c.roteiro && typeof c.roteiro === "object" ? { roteiro: normalizeBrief(c.roteiro) } : {}),
   }));
   if (!cenas.length) throw new Error("o plano veio sem cenas");
   const sum = cenas.reduce((s, c) => s + (c.palavras || 0), 0);
@@ -227,6 +231,7 @@ export function writerMessages(cfg: AgentConfig, bible: Bible, brief: Brief, pla
     bible.rules && `## Regras do mundo\n${bible.rules}`,
     bible.previous && `## Resumo do livro até aqui\n${bible.previous.slice(-4000)}`,
     `## Plano do capítulo\n${planToText(plan)}`,
+    c.roteiro && `## Roteiro completo desta cena (siga à risca: estado de entrada dos personagens, o que cada um sabe e não sabe, o que NÃO pode ser revelado, regras do mundo e tratamento)\n${sceneBriefText(c.roteiro)}`,
     brief.notes && `## Notas do autor\n${brief.notes}`,
     before && `## Texto imediatamente anterior (continue daqui, sem repetir)\n…${before}`,
     `## Escreva agora a cena ${i + 1} de ${plan.cenas.length}: "${c.titulo}"`,
@@ -269,17 +274,21 @@ const SUMMARY_SYSTEM = "Você resume capítulos de romance para a memória da hi
 const ARCHIVE_FORMAT = `Responda SOMENTE com JSON válido (sem Markdown):
 {"resumo":"3 a 5 frases","novas_fichas":[{"tipo":"character|location|faction|item|creature|species|event|lore|magic_system|religion|region","titulo":"…","resumo":"…","apelidos":["…"]}],
 "atualizacoes":[{"ficha":"título EXATO de uma ficha existente","nota":"o que mudou ou o fato novo, em 1–2 frases"}],
-"eventos":[{"titulo":"…","quando":"quando acontece na história (como o texto diz)","descricao":"…","participantes":["títulos de fichas"]}]}`;
+"eventos":[{"titulo":"…","quando":"quando acontece na história (como o texto diz)","descricao":"…","participantes":["títulos de fichas"]}],
+"estados":[{"personagem":"…","onde":"onde termina o capítulo","fisico":"ferimentos, cansaço, magia gasta","emocional":"…","poder":"…","itens":"armas e objetos","sabe":"o que descobriu neste capítulo"}],
+"revelacoes":[{"segredo":"título EXATO de um segredo da lista","quem":"nome do personagem que descobriu, ou leitor"}],
+"promessas":[{"titulo":"título EXATO de uma promessa da lista","acao":"plantada|paga"}]}`;
 
-export function archivistMessages(cfg: AgentConfig, index: string, title: string, text: string) {
+export function archivistMessages(cfg: AgentConfig, index: string, title: string, text: string, story = "") {
   const system = [
     "Você é o ARQUIVISTA de um mundo de ficção. Leia o capítulo aprovado e proponha como atualizar a enciclopédia do mundo.",
     "Regras: só proponha fichas novas para nomes que NÃO estão no índice (confira também os apelidos) e que tenham papel real; " +
     "\"atualizacoes\" são mudanças de estado de fichas existentes (ferido, preso, morto, mudou de lado, descobriu algo, ganhou/perdeu um objeto); " +
-    "\"eventos\" são acontecimentos marcantes para a linha do tempo (no máximo 4). Não invente nada que o texto não diga.",
+    "\"eventos\" são acontecimentos marcantes para a linha do tempo (no máximo 4); \"estados\" é como cada personagem que aparece termina o capítulo; " +
+    "\"revelacoes\" e \"promessas\" só com títulos das listas dadas. Não invente nada que o texto não diga.",
     ARCHIVE_FORMAT, authorBlock({ ...cfg, styleGuide: "" }),
   ].filter(Boolean).join("\n\n");
-  const user = `## Índice do mundo (título — tipo — apelidos)\n${index}\n\n## Capítulo aprovado: "${title}"\n${text}`;
+  const user = `## Índice do mundo (título — tipo — apelidos)\n${index}${story ? `\n\n${story}` : ""}\n\n## Capítulo aprovado: "${title}"\n${text}`;
   return [{ role: "system" as const, content: system }, { role: "user" as const, content: user }];
 }
 
@@ -288,6 +297,10 @@ export interface ArchiveProposal {
   novas_fichas: { tipo: string; titulo: string; resumo?: string; apelidos?: string[]; existe?: boolean }[];
   atualizacoes: { ficha: string; nota: string; encontrada?: boolean }[];
   eventos: { titulo: string; quando?: string; descricao?: string; participantes?: string[] }[];
+  estados: { personagem: string; onde?: string; fisico?: string; emocional?: string; poder?: string; itens?: string; sabe?: string }[];
+  revelacoes: { segredo: string; quem: string }[];
+  promessas: { titulo: string; acao: "plantada" | "paga" }[];
+  capitulo?: number;
 }
 export function normalizeArchive(p: Partial<ArchiveProposal>): ArchiveProposal {
   const arr = <T,>(v: unknown) => (Array.isArray(v) ? (v as T[]) : []);
@@ -296,6 +309,9 @@ export function normalizeArchive(p: Partial<ArchiveProposal>): ArchiveProposal {
     novas_fichas: arr<ArchiveProposal["novas_fichas"][number]>(p.novas_fichas).filter((f) => f?.titulo).slice(0, 15),
     atualizacoes: arr<ArchiveProposal["atualizacoes"][number]>(p.atualizacoes).filter((a) => a?.ficha && a?.nota).slice(0, 20),
     eventos: arr<ArchiveProposal["eventos"][number]>(p.eventos).filter((e) => e?.titulo).slice(0, 6),
+    estados: arr<ArchiveProposal["estados"][number]>(p.estados).filter((e) => e?.personagem).slice(0, 25),
+    revelacoes: arr<ArchiveProposal["revelacoes"][number]>(p.revelacoes).filter((e) => e?.segredo && e?.quem).slice(0, 20),
+    promessas: arr<ArchiveProposal["promessas"][number]>(p.promessas).filter((e) => e?.titulo && ["plantada", "paga"].includes(e?.acao)).slice(0, 20),
   };
 }
 
@@ -320,6 +336,20 @@ async function setStep(id: string, key: string, patch: Record<string, unknown>) 
 async function addCost(id: string, c: number) { if (c) await sql`UPDATE chapter_jobs SET cost_usd = cost_usd + ${c}, updated_at = now() WHERE id = ${id}`; }
 async function fail(id: string, e: unknown, status = "failed") {
   await sql`UPDATE chapter_jobs SET status = ${status}, step = null, error = ${((e as Error)?.message ?? String(e)).slice(0, 600)}, updated_at = now() WHERE id = ${id}`;
+}
+
+/** O plano de um capítulo roteirizado na Estrutura: as cenas aprovadas, cada uma com o roteiro completo. */
+export async function planFromOutline(outlineChapterId: string, words: number): Promise<Plan | null> {
+  const [ch] = await sql`SELECT title, summary, change_end FROM outline_chapters WHERE id = ${outlineChapterId}`;
+  if (!ch) return null;
+  const scenes = await sql`SELECT title, brief FROM outline_scenes WHERE chapter_id = ${outlineChapterId} ORDER BY number`;
+  if (!scenes.length) return null;
+  const cenas: PlanScene[] = scenes.map((s) => {
+    const b = normalizeBrief(s.brief);
+    return { titulo: String(s.title || b.titulo || "Cena"), pov: b.pov || undefined, onde: b.local || undefined, objetivo: b.objetivo || undefined,
+      conflito: b.obstaculo || undefined, virada: b.virada || undefined, batidas: b.batidas ?? [], personagens: (b.presentes ?? []).map((p) => p.nome), palavras: b.palavras, roteiro: b };
+  });
+  return normalizePlan({ titulo: String(ch.title), logline: String(ch.summary ?? ""), cenas, fios: [], gancho: cenas[cenas.length - 1]?.roteiro?.gancho ?? String(ch.change_end ?? "") }, words);
 }
 
 /** Etapa 1: completa resumos que faltam (Memória da história) e monta o plano (Planejador). */
@@ -349,6 +379,14 @@ export async function runPlanning(jobId: string, opts: { instruction?: string; r
       ? await buildBible(job.project_id, job.book_id, job.after_node_id, `${job.brief.goal}\n${job.brief.notes ?? ""}`, job.brief.povTitle)
       : bible0;
 
+    if (job.brief.outlineChapterId && !opts.replan) {
+      const plan = await planFromOutline(job.brief.outlineChapterId, job.brief.words);
+      if (plan) {
+        await setStep(jobId, "planner", { status: "done", model: "roteiro da Estrutura", costUsd: 0 });
+        await sql`UPDATE chapter_jobs SET plan = ${sql.json(plan as never)}, status = 'plan_ready', step = null, error = null, updated_at = now() WHERE id = ${jobId}`;
+        return;
+      }
+    }
     const cfg = await agentConfig(job.project_id, "planner");
     await setStep(jobId, "planner", { status: "running", model: cfg.model, error: null });
     await sql`UPDATE chapter_jobs SET step = 'Planejando as cenas' WHERE id = ${jobId}`;
@@ -404,6 +442,9 @@ export async function runWriting(jobId: string) {
       cited: await entityBrief(job.project_id, cited.map((c) => c.entry.id).slice(0, 30), 14000),
       characters: await entityBrief(job.project_id, cited.filter((c) => c.entry.type === "character").map((c) => c.entry.id).slice(0, 15), 9000),
       rules: bible.rules,
+      story: await continuityFor(job.project_id, job.brief.outlineChapterId
+        ? Number((await sql`SELECT number FROM outline_chapters WHERE id = ${job.brief.outlineChapterId}`)[0]?.number ?? bible.chapterIndex + 1)
+        : bible.chapterIndex + 1, job.brief.outlineChapterId ?? null),
     };
     const norm = normMap(plain);
     const items: ReviewItem[] = [];
@@ -453,15 +494,25 @@ export async function runWriting(jobId: string) {
 
 /** Depois de aprovar: o Arquivista propõe resumo, fichas novas, mudanças de estado e eventos. */
 export async function runArchivist(jobId: string) {
-  const [j] = await sql`SELECT j.project_id, j.user_id, n.title, n.body_text FROM chapter_jobs j JOIN manuscript_nodes n ON n.id = j.node_id WHERE j.id = ${jobId}`;
+  const [j] = await sql`SELECT j.project_id, j.user_id, j.brief, j.book_id, n.id AS node_id, n.title, n.body_text FROM chapter_jobs j JOIN manuscript_nodes n ON n.id = j.node_id WHERE j.id = ${jobId}`;
   try {
     if (!j) throw new Error("capítulo não encontrado");
     const cfg = await agentConfig(j.project_id, "archivist");
     const rows = await sql`SELECT title, type::text AS type, aliases FROM entries WHERE project_id = ${j.project_id} AND status <> 'archived' AND type NOT IN ('chapter','scene') ORDER BY importance DESC, title`;
     let index = "";
     for (const r of rows) { const l = `${r.title} — ${r.type}${(r.aliases as string[])?.length ? ` — ${(r.aliases as string[]).join(", ")}` : ""}\n`; if (index.length + l.length > 14000) break; index += l; }
-    const r = await runAgent(cfg, archivistMessages(cfg, index, String(j.title), String(j.body_text ?? "").slice(0, 80000)), { projectId: j.project_id, userId: j.user_id ?? undefined, action: "archive", maxTokens: 6000 });
+    const sec = await secretsText(j.project_id), prom = await promisesText(j.project_id);
+    const story = [sec && `## Segredos da trama (use o título exato)\n${sec}`, prom && `## Promessas e pagamentos (use o título exato)\n${prom}`].filter(Boolean).join("\n\n");
+    const r = await runAgent(cfg, archivistMessages(cfg, index, String(j.title), String(j.body_text ?? "").slice(0, 80000), story), { projectId: j.project_id, userId: j.user_id ?? undefined, action: "archive", maxTokens: 9000 });
     const proposal = normalizeArchive(parseJson<Partial<ArchiveProposal>>(r.text));
+    // número do capítulo: o da Estrutura, se veio de lá; senão a posição entre os capítulos do livro
+    const oc = j.brief?.outlineChapterId ? (await sql`SELECT number FROM outline_chapters WHERE id = ${j.brief.outlineChapterId}`)[0] : null;
+    if (oc) proposal.capitulo = Number(oc.number);
+    else {
+      const order = await bookOrder(String(j.book_id));
+      const chapters = order.filter((x) => x.kind === "chapter");
+      proposal.capitulo = Math.max(1, chapters.findIndex((x) => x.id === j.node_id) + 1);
+    }
     // marca o que já existe / não existe, para a tela já deixar desmarcado
     const known = new Set(rows.flatMap((x) => [String(x.title), ...((x.aliases as string[]) ?? [])]).map((s) => s.trim().toLocaleLowerCase("pt-BR")));
     const has = (s: string) => known.has(String(s).trim().toLocaleLowerCase("pt-BR"));
