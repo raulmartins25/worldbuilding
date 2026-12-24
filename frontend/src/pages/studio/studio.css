@@ -96,7 +96,8 @@
 .st-done { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--success) 8%, var(--panel)); font-size: 13.5px; }
 
 .st-err { display: flex; align-items: center; gap: 8px; margin: 0 16px; padding: 7px 12px; border-radius: 9px; background: color-mix(in srgb, var(--danger) 9%, var(--panel)); color: var(--danger); font-size: 13px; }
-.st-err button { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; }
+.st-wait { margin: 0 16px; padding: 7px 12px; border-radius: 9px; background: color-mix(in srgb, var(--accent) 8%, var(--panel)); color: var(--muted); font-size: 13px; }
+.st-err button { margin-left: auto; flex-shrink: 0; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; }
 .st-composer { padding: 10px clamp(12px, 3vw, 40px) 14px; border-top: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; gap: 6px; }
 .st-composer > * { max-width: 820px; width: 100%; margin: 0 auto; }
 .st-composer textarea { width: 100%; box-sizing: border-box; resize: none; font-family: inherit; font-size: 14.5px; line-height: 1.5; max-height: 200px; }
