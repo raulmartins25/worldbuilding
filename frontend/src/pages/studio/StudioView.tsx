@@ -20,6 +20,8 @@ export function StudioView({ projectId }: { projectId: string }) {
   const [log, setLog] = useState<LogRow[]>([]);
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [kickFailed, setKickFailed] = useState(false);
+  const [waitNote, setWaitNote] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [viaVoice, setViaVoice] = useState(false);
   const [mobileTab, setMobileTab] = useState<"chat" | "biblia">("chat");
@@ -63,12 +65,27 @@ export function StudioView({ projectId }: { projectId: string }) {
   }
 
   async function turnOnly(kickoff: boolean) {
-    setErr(null); setSending(true);
+    setErr(null); setKickFailed(false); setSending(true);
     try {
       const r = await api.post<{ assistant: Msg }>(`${base}/turn`, kickoff ? { kickoff: true } : {});
       setMsgs((m) => [...m, r.assistant]);
       void loadBible(); void loadOv();
-    } catch (e) { setErr(errMsg(e)); } finally { setSending(false); }
+    } catch (e) { setErr(errMsg(e)); if (kickoff) setKickFailed(true); } finally { setSending(false); }
+  }
+
+  // espera o Guardião terminar as fichas antes de abrir a fase seguinte: duas respostas de IA ao mesmo tempo
+  // reservam crédito em dobro no OpenRouter e a segunda pode ser recusada
+  async function waitGuardian() {
+    setWaitNote("O Guardião está gerando as fichas. A próxima fase abre assim que ele terminar…");
+    setSending(true);
+    try {
+      for (let i = 0; i < 60; i++) {
+        const o = await api.get<Overview>(base);
+        setOv(o);
+        if (!o.phases.some((p) => p.materialize?.status === "running")) return;
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    } catch { /* abre a fase mesmo assim */ } finally { setWaitNote(null); setSending(false); }
   }
 
   async function act(id: string, action: string, body?: string) {
@@ -83,7 +100,7 @@ export function StudioView({ projectId }: { projectId: string }) {
     try {
       const r = await api.post<{ all: boolean }>(`${base}/phase/approve`, { phase, messageId });
       await refresh();
-      if (!r.all) await turnOnly(true);
+      if (!r.all) { await waitGuardian(); await turnOnly(true); }
     } catch (e) { setErr(errMsg(e)); }
   }
 
@@ -177,9 +194,10 @@ export function StudioView({ projectId }: { projectId: string }) {
             </div>
           )}
         </div>
+        {waitNote && <div className="st-wait">{waitNote}</div>}
         {err && (
           <div className="st-err"><IconAlertTriangle size={14} /> {err}
-            {needsReply && <button onClick={() => void turnOnly(false)}><IconRefresh size={13} /> Tentar de novo</button>}
+            {(needsReply || kickFailed) && <button onClick={() => void turnOnly(kickFailed && !needsReply)}><IconRefresh size={13} /> Tentar de novo</button>}
           </div>
         )}
         <div className="st-composer">
