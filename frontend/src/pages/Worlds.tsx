@@ -34,15 +34,15 @@ export function Worlds() {
     }
   }
 
-  // mundo novo com a Fundação (entrevista guiada para criar o livro do zero)
+  // mundo novo criado em conversa com o Condutor
   async function createFromScratch() {
     if (!name.trim()) { setErr("Dê um nome (provisório) ao mundo primeiro."); return; }
     setBusy(true); setErr(null);
     try {
       const r = await api.post<{ project: Project }>("/projects", { name });
-      await api.post(`/projects/${r.project.id}/foundation`, {});
+      await api.post(`/projects/${r.project.id}/studio`, {});
       setName("");
-      navigate(`/worlds/${r.project.id}/fundacao`);
+      navigate(`/worlds/${r.project.id}/criacao`);
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   }
 
@@ -58,7 +58,7 @@ export function Worlds() {
         <input className="grow" placeholder="Nome do novo mundo…" value={name} onChange={(e) => setName(e.target.value)} />
         <button className="primary" disabled={busy}>Criar</button>
         <button type="button" className="primary" disabled={busy} onClick={() => void createFromScratch()}
-          title="Uma entrevista guiada monta premissa, mundo, linguística, personagens, storyline e o esqueleto de capítulos antes de escrever">
+          title="O Condutor conduz a criação em conversa: uma pergunta por vez, com opções e recomendação; nada vira decidido sem o seu sim">
           ✨ Criar do zero com IA
         </button>
       </form>
