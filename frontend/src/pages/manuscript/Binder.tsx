@@ -1,9 +1,9 @@
 // Estrutura do manuscrito: livro → partes → capítulos → cenas, com arrastar e soltar.
 import { Link } from "react-router-dom";
-import { Fragment, useMemo, useState, type DragEvent } from "react";
+import { Fragment, useEffect, useMemo, useState, type DragEvent } from "react";
 import {
   IconChevronDown, IconChevronRight, IconFolder, IconFileText, IconMovie, IconPlus, IconDots, IconSparkles,
-  IconPencil, IconTrash, IconBook, IconArrowUp, IconArrowDown,
+  IconPencil, IconTrash, IconBook, IconArrowUp, IconArrowDown, IconLayoutList, IconLoader2,
 } from "@tabler/icons-react";
 import { api } from "../../lib/api";
 import {
@@ -34,6 +34,12 @@ export function Binder({
   const roots = useMemo(() => (bookId ? childrenOf(nodes, bookId, null) : []), [nodes, bookId]);
   const bookWords = roots.reduce((s, r) => s + totalWords(nodes, r.id), 0);
   const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+
+  // capítulos planejados no Roteiro que ainda não têm texto
+  const [planned, setPlanned] = useState<{ id: string; number: number; title: string; ready: boolean; inProgress: boolean; scenes: number; job_id: string | null }[]>([]);
+  useEffect(() => {
+    api.get<{ chapters: typeof planned }>(`/projects/${projectId}/outline/planned`).then((r) => setPlanned(r.chapters)).catch(() => setPlanned([]));
+  }, [projectId, nodes.length]);
 
   const fail = (e: unknown) => { setErr(e instanceof Error ? e.message : String(e)); setTimeout(() => setErr(null), 5000); };
 
@@ -204,6 +210,21 @@ export function Binder({
       <div className="binder-tree">
         {roots.length === 0 && <div className="binder-empty muted">Nenhum capítulo ainda. Comece pelo botão abaixo.</div>}
         {roots.map((n) => renderRow(n, 0))}
+        {planned.length > 0 && (
+          <div className="binder-planned">
+            <div className="binder-planned-head"><IconLayoutList size={13} /> Planejados no Roteiro</div>
+            {planned.map((p) => (
+              <Link key={p.id} className="binder-row planned" style={{ paddingLeft: 6 }}
+                to={p.inProgress && p.job_id ? `/worlds/${projectId}/manuscrito/novo-capitulo/${p.job_id}` : `/worlds/${projectId}/criacao/roteiro?aba=capitulos&cap=${p.number}`}
+                title={p.inProgress ? "Sendo escrito agora" : p.ready ? "Roteiro aprovado: pronto para escrever" : p.scenes ? "Roteiro das cenas ainda não aprovado" : "Ainda sem roteiro de cenas"}>
+                <span className="binder-caret" style={{ visibility: "hidden" }} />
+                {p.inProgress ? <IconLoader2 size={15} className="binder-icon spin" /> : <IconFileText size={15} className="binder-icon" />}
+                <span className="binder-title">{p.number}. {p.title}</span>
+                <span className={`binder-plan-tag${p.ready ? " ready" : ""}`}>{p.inProgress ? "escrevendo" : p.ready ? "pronto" : p.scenes ? "roteiro" : "planejado"}</span>
+              </Link>
+            ))}
+          </div>
+        )}
       </div>
 
       {err && <div className="binder-err">{err}</div>}
