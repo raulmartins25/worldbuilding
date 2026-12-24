@@ -15,6 +15,7 @@ import { BatchImportModal } from "./BatchImportModal";
 import { WorldWizard } from "./WorldWizard";
 import { ManuscriptView } from "./manuscript/ManuscriptView";
 import { StudioView } from "./studio/StudioView";
+import { RoteiroView } from "./studio/RoteiroView";
 import { NextChapterView } from "./manuscript/NextChapterView";
 import { AgentsView } from "./AgentsView";
 
@@ -199,13 +200,14 @@ export function WorldShell() {
 
           <main style={{ minWidth: 0, minHeight: fullHeight ? 0 : undefined, position: "relative", display: "flex", flexDirection: "column" }}>
             <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
-              <ErrorBoundary key={area === "manuscrito" ? "manuscrito" : area === "criacao" ? "criacao" : onIndex ? `index:${lens}` : location.pathname}>
+              <ErrorBoundary key={area === "manuscrito" ? "manuscrito" : area === "criacao" ? location.pathname : onIndex ? `index:${lens}` : location.pathname}>
                 <Routes>
                   <Route index element={<CanvasView projectId={pid!} projectName={project?.name ?? "Mundo"} lens={lens} onLens={setLens} />} />
                   <Route path="entries" element={<EntriesView projectId={pid!} />} />
                   <Route path="ia" element={<AIView projectId={pid!} />} />
                   <Route path="agentes" element={<AgentsView projectId={pid!} />} />
                   <Route path="criacao" element={<StudioView projectId={pid!} />} />
+                  <Route path="criacao/roteiro" element={<RoteiroView projectId={pid!} />} />
                   <Route path="manuscrito/novo-capitulo/:jobId?" element={<NextChapterView projectId={pid!} />} />
                   <Route path="manuscrito/:nodeId?" element={<ManuscriptView projectId={pid!} />} />
                 </Routes>
