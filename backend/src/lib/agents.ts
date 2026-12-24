@@ -18,7 +18,7 @@ export const MODELS: Record<string, ModelInfo> = {
   "deepseek/deepseek-v4.1-flash-1214": { id: "deepseek/deepseek-v4.1-flash-1214", label: "DeepSeek V4.1 Flash", vendor: "DeepSeek", price: [0.03, 0.6], note: "o mais capaz da faixa barata" },
 };
 
-export type AgentGroup = "escrita" | "revisao" | "memoria" | "fundacao";
+export type AgentGroup = "escrita" | "revisao" | "memoria" | "criacao";
 
 export interface AgentDef {
   key: string;
@@ -75,23 +75,19 @@ export const AGENTS: AgentDef[] = [
   { key: "summarizer", name: "Memória da história", group: "memoria", phase: 4, temperature: 0.1,
     description: "Resume cada capítulo e mantém o 'estado atual' de cada personagem para os outros agentes.",
     model: "deepseek/deepseek-v4.1-flash-1214", fallback: "anthropic/claude-haiku-5.5" },
-  // ── Fundação do livro (criar do zero) ──
-  { key: "interviewer", name: "Entrevistador", group: "fundacao", phase: 5, temperature: 0.95,
-    description: "Faz as perguntas da Fundação: gera as opções de cada pergunta, perguntas de aprofundamento e nomes que seguem a nomenclatura do mundo.",
-    model: "anthropic/claude-haiku-5.5", fallback: "anthropic/claude-sonnet-5.5",
-    presets: ["anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5", "google/gemini-4-hydrogen"] },
-  { key: "architect", name: "Arquiteto", group: "fundacao", phase: 5, temperature: 0.4,
-    description: "Transforma as respostas de cada etapa em fichas, relações, Guia de Estilo, regras de nomenclatura e storyline.",
+  // ── Criação com o Condutor (criar do zero) ──
+  { key: "conductor", name: "Condutor", group: "criacao", phase: 5, temperature: 0.7,
+    description: "O único que conversa com você na criação: faz uma pergunta por vez, com opções, consequências e recomendação, e grava na bíblia só o que você decide.",
+    model: "anthropic/claude-sonnet-5.5", fallback: "anthropic/claude-opus-5.5",
+    presets: ["anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "google/gemini-4-carbon", "openai/gpt-6.2-sol"] },
+  { key: "guardian", name: "Guardião", group: "criacao", phase: 5, temperature: 0.3,
+    description: "Guarda a bíblia: ao aprovar uma fase, transforma o que foi decidido em fichas, relações e blocos do Guia de Estilo.",
     model: "anthropic/claude-sonnet-5.5", fallback: "google/gemini-4-hydrogen",
     presets: ["anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "google/gemini-4-hydrogen"] },
-  { key: "outliner", name: "Planejador do esqueleto", group: "fundacao", phase: 5, temperature: 0.6,
-    description: "Distribui a storyline nos capítulos do livro, seguindo a estrutura escolhida e os arcos dos personagens.",
-    model: "openai/gpt-6.2-sol", fallback: "anthropic/claude-opus-5.5",
-    presets: ["openai/gpt-6.2-sol", "anthropic/claude-opus-5.5", "anthropic/claude-sonnet-5.5"] },
-  { key: "consultant", name: "Consultor", group: "fundacao", phase: 5, temperature: 0.4,
-    description: "Procura furos na fundação antes de escrever: protagonista passivo, motivação fraca, magia conveniente, tema ausente no clímax, nomes parecidos.",
-    model: "anthropic/claude-opus-5.5", fallback: "anthropic/claude-sonnet-5.5",
-    presets: ["anthropic/claude-opus-5.5", "anthropic/claude-sonnet-5.5", "google/gemini-4-neon"] },
+  { key: "linguist", name: "Linguista", group: "criacao", phase: 5, temperature: 0.9,
+    description: "Sugere nomes de pessoas, lugares e termos que seguem as regras de nomenclatura do mundo e não se parecem com os já usados.",
+    model: "anthropic/claude-haiku-5.5", fallback: "anthropic/claude-sonnet-5.5",
+    presets: ["anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5", "google/gemini-4-hydrogen"] },
 ];
 
 export const AGENT_BY_KEY = new Map(AGENTS.map((a) => [a.key, a]));
