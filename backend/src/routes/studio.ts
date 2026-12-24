@@ -9,6 +9,8 @@ import { PHASES, PHASE_BY_KEY, PHASE_ORDER, SECTIONS, phaseProgress } from "../l
 import { bibleDigest, conductorMessages, materializeMessages, samplesMessages, summaryMessages, type BibleItem } from "../lib/studio";
 import { namesMessages, nameClashes } from "../lib/names";
 import { putBlock, upsertEntries, linkEntries, type Ficha } from "../lib/worldWriter";
+import { JOB_LABEL, arcRow, arcText, chaptersText, startOutlineJob } from "../lib/outlineJobs";
+import { STRUCTURES } from "../lib/structures";
 import { agentConfig, runAgent } from "../lib/agentRunner";
 
 const LIVE = ["decidido", "proposta", "aberto"];
@@ -38,11 +40,11 @@ const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").t
 const normKey = (k: string) => fold(k).trim().replace(/\s+/g, "_").replace(/[^a-z0-9._-]/g, "").replace(/\.{2,}/g, ".").replace(/^\.|\.$/g, "").slice(0, 120);
 const PREFIX_SECTION: Record<string, string> = {
   intencao: "intencao", nucleo: "premissa", premissa: "premissa", trama: "trama", estilo: "estilo", magia: "magia", mundo: "mundo",
-  nomes: "nomes", glossario: "glossario", lugares: "lugares", tempo: "tempo", personagem: "personagens", personagens: "personagens",
+  nomes: "nomes", glossario: "glossario", lugares: "lugares", tempo: "tempo", personagem: "personagens", personagens: "personagens", estrutura: "estrutura",
 };
 const SECTION_PHASE: Record<string, string> = {
   intencao: "intencao", premissa: "nucleo", trama: "nucleo", estilo: "voz", magia: "mundo", mundo: "mundo", nomes: "mundo",
-  glossario: "mundo", lugares: "mundo", tempo: "mundo", personagens: "elenco",
+  glossario: "mundo", lugares: "mundo", tempo: "mundo", personagens: "elenco", estrutura: "estrutura",
 };
 function sectionOf(key: string, given?: string) {
   const p = PREFIX_SECTION[key.split(".")[0]];
@@ -181,6 +183,16 @@ async function maybeSummarize(s: StudioRow, userId: string) {
   } catch { /* o resumo pode esperar a próxima rodada */ }
 }
 
+/** O que já existe da estrutura, em poucas linhas, para o Condutor. */
+async function outlineSummary(pid: string) {
+  const a = await arcRow(pid);
+  const ch = await chaptersText(pid, true);
+  const [{ s, p }] = await sql`SELECT (SELECT count(*)::int FROM story_secrets WHERE project_id = ${pid}) AS s, (SELECT count(*)::int FROM story_promises WHERE project_id = ${pid}) AS p`;
+  const jobs = await sql`SELECT kind, status, error FROM outline_jobs WHERE project_id = ${pid} ORDER BY created_at DESC LIMIT 3`;
+  return [a ? arcText(a) : "Arco: ainda não feito.", ch ? `Capítulos:\n${ch.slice(0, 8000)}` : "Capítulos: ainda não feitos.", `Segredos cadastrados: ${s}; promessas: ${p}.`,
+    jobs.length ? `Últimas tarefas: ${jobs.map((j) => `${JOB_LABEL[j.kind] ?? j.kind} (${j.status === "running" ? "em andamento" : j.status === "done" ? "pronta" : `falhou: ${j.error}`})`).join("; ")}` : ""].filter(Boolean).join("\n");
+}
+
 // ───────────── Guardião: fichas e Guia de Estilo ─────────────
 const GUIDE_LABEL: Record<string, string> = { intencao: "Intenção do livro", nucleo: "Premissa", voz: "Voz e estilo", mundo: "Mundo, nomes e magia na prosa" };
 
@@ -311,7 +323,9 @@ export async function studioRoutes(app: FastifyInstance) {
       const phase = PHASE_BY_KEY.get(s.phase) ?? PHASES[0];
       const cfg = await agentConfig(pid, "conductor");
       const names = await knownNames(pid, items);
-      const ctx = { phase, covered: phaseProgress(phase, items.map((i) => i.key)).covered, digest: bibleDigest(items), summary: s.summary, mode: s.mode, phasesDone: s.phases_done, kickoff: !!b.kickoff && !b.text, names };
+      const outline = phase.key === "estrutura" || s.phases_done.includes("elenco") ? await outlineSummary(pid) : "";
+      const ctx = { phase, covered: phaseProgress(phase, items.map((i) => i.key)).covered, digest: bibleDigest(items), summary: s.summary, mode: s.mode, phasesDone: s.phases_done, kickoff: !!b.kickoff && !b.text, names, outline,
+        structures: phase.key === "estrutura" ? STRUCTURES.map((x) => `- ${x.key}: ${x.name} — ${x.summary} (boa para: ${x.bestFor})`).join("\n") : "" };
       const history = await historyFor(s);
       const r = await runJsonAgent(cfg, conductorMessages(cfg, ctx, history), { projectId: pid, userId: req.user.sub, action: "studio_turn", maxTokens: 6000 });
       const out = parseJson<{ fala?: string; registros?: Rec[]; pergunta?: any; ferramenta?: any; fase?: { concluida?: boolean; resumo?: string }; modo?: string }>(r.text);
@@ -348,6 +362,18 @@ export async function studioRoutes(app: FastifyInstance) {
         const list = (parseJson<{ nomes?: { nome?: string; nota?: string }[] }>(nr.text).nomes ?? []).filter((n) => n?.nome).map((n) => ({ nome: String(n.nome).trim(), nota: String(n.nota ?? "").trim() }));
         card.nomes = list.map((n) => ({ ...n, parecido: nameClashes([...names, n.nome]).some((c) => c.a === n.nome.split(/\s+/)[0] || c.b === n.nome.split(/\s+/)[0]) }));
         card.nomesTipo = String(tool.tipo ?? "pessoas");
+        delete card.pergunta;
+      }
+      else if (tool?.nome === "arquiteto" || tool?.nome === "elenco") {
+        const kind = tool.nome === "elenco" ? "elenco" : (["arco", "capitulos", "cenas"].includes(tool.camada) ? tool.camada : "arco");
+        try {
+          const job = await startOutlineJob(pid, req.user.sub, kind, {
+            estrutura: tool.estrutura ? String(tool.estrutura) : undefined, quantidade: Number(tool.quantidade) || undefined,
+            capitulos: Array.isArray(tool.capitulos) ? tool.capitulos.map(Number).filter(Number.isInteger).slice(0, 4) : undefined,
+            instrucao: tool.instrucao ? String(tool.instrucao).slice(0, 2000) : undefined, foco: tool.foco ? String(tool.foco).slice(0, 2000) : undefined, fromChat: true,
+          });
+          card.tarefa = { id: job.id, kind, label: JOB_LABEL[kind] };
+        } catch (e) { card.tarefa = { id: null, kind, label: JOB_LABEL[kind], error: (e as Error).message }; }
         delete card.pergunta;
       }
       if (conflicts.length) card.conflitos = conflicts;
@@ -447,8 +473,9 @@ export async function studioRoutes(app: FastifyInstance) {
     if (b.messageId) await sql`UPDATE studio_messages SET card = jsonb_set(card, '{fase,aprovada}', 'true'::jsonb) WHERE id = ${b.messageId} AND studio_id = ${s.id} AND card ? 'fase'`;
     const title = PHASE_BY_KEY.get(b.phase)!.title;
     const all = done.length === PHASE_ORDER.length;
-    await sql`INSERT INTO studio_messages (studio_id, role, content) VALUES (${s.id}, 'note', ${`Fase "${title}" aprovada. O Guardião está gerando as fichas e o Guia de Estilo dela.${all ? "" : ` Próxima fase: ${PHASE_BY_KEY.get(next)!.title}.`}`})`;
-    startMaterialize(s, b.phase, req.user.sub);
+    const mat = !!PHASE_BY_KEY.get(b.phase)!.materialize;
+    await sql`INSERT INTO studio_messages (studio_id, role, content) VALUES (${s.id}, 'note', ${`Fase "${title}" aprovada.${mat ? " O Guardião está gerando as fichas e o Guia de Estilo dela." : ""}${all ? "" : ` Próxima fase: ${PHASE_BY_KEY.get(next)!.title}.`}`})`;
+    if (PHASE_BY_KEY.get(b.phase)!.materialize) startMaterialize(s, b.phase, req.user.sub);
     return { ok: true, next, all };
   });
 
