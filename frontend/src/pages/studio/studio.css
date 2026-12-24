@@ -18,6 +18,9 @@
 .st-mode button { border: none; border-radius: 0; padding: 5px 10px; font-size: 12.5px; background: transparent; }
 .st-mode button.on { background: var(--accent); color: #fff; font-weight: 600; }
 .st-mobile-tabs { display: none; }
+.st-roteiro-link { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; padding: 5px 10px; border: 1px solid var(--border-strong); border-radius: 9px; text-decoration: none; color: var(--text); }
+.st-roteiro-link:hover { background: var(--panel-2); }
+.st-task { border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 12px; padding: 10px 14px; background: var(--panel); display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .st-mat { grid-area: mat; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; padding: 5px 16px; font-size: 12px; border-bottom: 1px solid var(--border); background: var(--panel); }
 .st-mat-i { display: inline-flex; align-items: center; gap: 4px; }
 .st-mat-i.done { color: var(--success); }
