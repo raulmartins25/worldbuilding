@@ -18,6 +18,7 @@ import { reviewRoutes } from "./review";
 import { chapterRoutes } from "./chapters";
 import { studioRoutes } from "./studio";
 import { outlineRoutes } from "./outline";
+import { rulesRoutes } from "./rules";
 
 export async function registerRoutes(app: FastifyInstance) {
   app.register(authRoutes, { prefix: "/auth" });
@@ -39,4 +40,5 @@ export async function registerRoutes(app: FastifyInstance) {
   app.register(chapterRoutes);
   app.register(studioRoutes);
   app.register(outlineRoutes);
+  app.register(rulesRoutes);
 }
