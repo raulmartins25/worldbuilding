@@ -11,6 +11,8 @@ import { namesMessages, nameClashes } from "../lib/names";
 import { putBlock, upsertEntries, linkEntries, type Ficha } from "../lib/worldWriter";
 import { JOB_LABEL, arcRow, arcText, chaptersText, startOutlineJob } from "../lib/outlineJobs";
 import { STRUCTURES } from "../lib/structures";
+import { startImpact } from "../lib/impact";
+import { syncRuleFromBible } from "../lib/rules";
 import { agentConfig, runAgent } from "../lib/agentRunner";
 
 const LIVE = ["decidido", "proposta", "aberto"];
@@ -58,7 +60,7 @@ async function log(pid: string, itemId: string | null, key: string, action: stri
 }
 
 interface Rec { op?: string; chave?: string; secao?: string; titulo?: string; texto?: string; prioridade?: number; trava?: string; motivo?: string; }
-interface Applied { op: string; key: string; title: string; status?: string; itemId?: string; skipped?: string; }
+interface Applied { op: string; key: string; title: string; status?: string; itemId?: string; skipped?: string; before?: string; after?: string; }
 interface Conflict { key: string; section: string; title: string; atual: string; novo: string; atualId: string; resolved?: string; }
 
 async function insertItem(pid: string, key: string, section: string, title: string, body: string, status: string, msgId: string | null,
@@ -97,7 +99,7 @@ async function applyRecord(pid: string, r: Rec, msgId: string | null, conflicts:
     await sql`UPDATE bible_items SET status = 'alterado', updated_at = now() WHERE id = ${live.id}`;
     const id = await insertItem(pid, key, section, title, body, "decidido", msgId, { decidedBy: "autor", supersedes: live.id as string });
     await log(pid, id, key, "alterado", live.body as string, `${body}${r.motivo ? `\n(motivo: ${r.motivo})` : ""}`, "condutor");
-    return { op, key, title, status: "decidido", itemId: id };
+    return { op, key, title, status: "decidido", itemId: id, before: live.body as string, after: body };
   }
 
   if (op === "decidir" || op === "propor") {
@@ -377,7 +379,14 @@ export async function studioRoutes(app: FastifyInstance) {
         delete card.pergunta;
       }
       if (conflicts.length) card.conflitos = conflicts;
-      if (applied.length) card.registros = applied;
+      // mudança propaga: cada decisão alterada abre a análise do que ela afeta; regras de estilo viram regras aprendidas
+      const impactos: string[] = [];
+      for (const a of applied) {
+        if (a.key.startsWith("estilo.regra.")) await syncRuleFromBible(pid, a.key);
+        if (a.op === "alterar" && a.before) { const iid = await startImpact(pid, req.user.sub, a.key, a.title, a.before, a.after ?? ""); if (iid) impactos.push(iid); }
+      }
+      if (impactos.length) card.impactos = impactos;
+      if (applied.length) card.registros = applied.map(({ before, after, ...x }) => x);
       if (out.fase?.concluida) card.fase = { concluida: true, fase: s.phase, resumo: String(out.fase.resumo ?? "") };
       const mode = out.modo === "proposta" || out.modo === "entrevista" ? out.modo : s.mode;
       const [assistant] = await sql`UPDATE studio_messages SET card = ${Object.keys(card).length ? sql.json(card as never) : null}, meta = meta || ${sql.json({ costUsd: cost } as never)}
@@ -430,6 +439,8 @@ export async function studioRoutes(app: FastifyInstance) {
           await sql`UPDATE bible_items SET status = 'alterado', updated_at = now() WHERE id = ${id}`;
           await insertItem(pid, key, it.section as string, b.title ?? (it.title as string), b.body, "decidido", null, { decidedBy: "autor", supersedes: id });
           await log(pid, id, key, "alterado", it.body as string, b.body, "autor");
+          const iid = await startImpact(pid, req.user.sub, key, (b.title ?? it.title) as string, it.body as string, b.body);
+          if (iid) await sql`INSERT INTO studio_messages (studio_id, role, content, card) SELECT id, 'note', ${`Você alterou "${b.title ?? it.title}". O Guardião está procurando o que isso afeta.`}, ${sql.json({ impacto: iid } as never)} FROM studios WHERE project_id = ${pid}`;
         } else {
           const status = b.action === "decidir" || it.status === "decidido" ? "decidido" : it.status;
           await sql`UPDATE bible_items SET body = ${b.body}, title = ${b.title ?? it.title}, status = ${status}, decided_by = ${status === "decidido" ? "autor" : it.decided_by}, priority = ${status === "aberto" ? it.priority : null}, updated_at = now() WHERE id = ${id}`;
@@ -437,6 +448,7 @@ export async function studioRoutes(app: FastifyInstance) {
         }
       }
     }
+    await syncRuleFromBible(pid, key);
     return { ok: true };
   });
 
@@ -454,6 +466,9 @@ export async function studioRoutes(app: FastifyInstance) {
       if (live) await sql`UPDATE bible_items SET status = 'alterado', updated_at = now() WHERE id = ${live.id}`;
       const nid = await insertItem(pid, c.key, c.section, c.title, c.novo, "decidido", m.id as string, { decidedBy: "autor", supersedes: (live?.id as string) ?? null });
       await log(pid, nid, c.key, "alterado", (live?.body as string) ?? null, c.novo, "autor");
+      await syncRuleFromBible(pid, c.key);
+      const iid = await startImpact(pid, req.user.sub, c.key, c.title, c.atual, c.novo);
+      if (iid) await sql`INSERT INTO studio_messages (studio_id, role, content, card) VALUES (${s.id}, 'note', ${`O Guardião está procurando o que a mudança em "${c.title}" afeta.`}, ${sql.json({ impacto: iid } as never)})`;
     } else await log(pid, c.atualId, c.key, "mantido", c.atual, null, "autor");
     const card = { ...m.card, conflitos: (m.card.conflitos as Conflict[]).map((x) => (x.key === b.key ? { ...x, resolved: b.choice } : x)) };
     await sql`UPDATE studio_messages SET card = ${sql.json(card as never)} WHERE id = ${m.id}`;
