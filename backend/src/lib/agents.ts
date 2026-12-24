@@ -88,6 +88,14 @@ export const AGENTS: AgentDef[] = [
     description: "Sugere nomes de pessoas, lugares e termos que seguem as regras de nomenclatura do mundo e não se parecem com os já usados.",
     model: "anthropic/claude-haiku-5.5", fallback: "anthropic/claude-sonnet-5.5",
     presets: ["anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5", "google/gemini-4-hydrogen"] },
+  { key: "architect", name: "Arquiteto", group: "criacao", phase: 5, temperature: 0.5,
+    description: "Cuida da estrutura em camadas: o arco do livro, a lista de capítulos (com segredos e promessas) e o roteiro completo de cada cena, que o Escritor segue à risca.",
+    model: "openai/gpt-6.2-sol", fallback: "anthropic/claude-opus-5.5",
+    presets: ["openai/gpt-6.2-sol", "anthropic/claude-opus-5.5", "anthropic/claude-sonnet-5.5", "google/gemini-4-neon"] },
+  { key: "casting", name: "Diretor de elenco", group: "criacao", phase: 5, temperature: 0.8,
+    description: "Procura buracos no elenco e sugere personagens já completos (ficha, voz, arco), dizendo em que capítulos e cenas cada um aparece.",
+    model: "anthropic/claude-opus-5.5", fallback: "anthropic/claude-sonnet-5.5",
+    presets: ["anthropic/claude-opus-5.5", "anthropic/claude-sonnet-5.5", "google/gemini-4-carbon"] },
 ];
 
 export const AGENT_BY_KEY = new Map(AGENTS.map((a) => [a.key, a]));
