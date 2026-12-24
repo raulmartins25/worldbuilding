@@ -59,7 +59,9 @@ export async function runAgent(
   if (!cfg.enabled) throw httpError(400, "agent_disabled");
   const tries = [cfg.model, ...(cfg.fallback && cfg.fallback !== cfg.model ? [cfg.fallback] : [])];
   let lastErr: unknown = null;
-  for (const [i, model] of tries.entries()) {
+  let waits = 0;
+  for (let i = 0; i < tries.length; i++) {
+    const model = tries[i];
     const t0 = Date.now();
     try {
       const r = await chatCall(messages, { model, temperature: cfg.temperature, maxTokens: meta.maxTokens });
@@ -72,11 +74,25 @@ export async function runAgent(
       // sem chave configurada não adianta tentar o reserva
       if ((e as Error).message === "ai_not_configured") throw e;
       await logRun(meta, cfg.key, model, 0, 0, 0, false, Date.now() - t0, (e as Error).message);
+      // crédito reservado por outra resposta em andamento (ou limite de ritmo): espera e tenta o mesmo modelo de novo
+      if (isBusyCredit((e as Error).message) && waits < 2) {
+        await new Promise((r) => setTimeout(r, BUSY_WAIT_MS[waits++]));
+        i--;
+        continue;
+      }
+      // sem crédito de verdade o modelo reserva também falharia
+      if (isNoCredit((e as Error).message)) break;
     }
   }
   const msg = (lastErr as Error)?.message ?? "erro";
+  if (isBusyCredit(msg)) throw httpError(402, "O OpenRouter recusou o pedido porque o saldo não cobre outra resposta da IA que estava em andamento. Espere alguns segundos e clique em Tentar de novo. Se continuar, adicione créditos no OpenRouter.");
+  if (isNoCredit(msg)) throw httpError(402, "Os créditos do OpenRouter acabaram. Adicione créditos em openrouter.ai (Settings > Credits) e clique em Tentar de novo. Nada do que você fez foi perdido.");
   throw httpError(502, `ai_failed: ${msg.slice(0, 300)}`);
 }
+
+const BUSY_WAIT_MS = (process.env.AI_BUSY_WAIT_MS ?? "8000,20000").split(",").map(Number);
+const isBusyCredit = (m: string) => /openai_chat_(402|429)/.test(m) && /in_flight|in-flight|rate.?limit/i.test(m);
+const isNoCredit = (m: string) => /openai_chat_402/.test(m) && !isBusyCredit(m);
 
 async function logRun(
   meta: { projectId: string; userId?: string; action?: string },
