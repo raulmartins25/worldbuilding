@@ -1,6 +1,7 @@
 // Painel lateral do manuscrito: contexto da cena (fichas citadas, POV, local, quando, nomes sem ficha, notas) e versões.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { IconHistory, IconRestore, IconEye, IconDeviceFloppy, IconPlus, IconX, IconChecklist } from "@tabler/icons-react";
+import { IconHistory, IconRestore, IconEye, IconDeviceFloppy, IconPlus, IconX, IconChecklist, IconSchool, IconLoader2 } from "@tabler/icons-react";
+import { Link } from "react-router-dom";
 import { api } from "../../lib/api";
 import { unknownNames, type Matcher, type NameEntry } from "../../lib/entityLinks";
 import { typeMeta } from "../../lib/entryTypes";
@@ -187,6 +188,7 @@ export function SidePanel({
 
       {tab === "versoes" && (
         <div className="sp-body">
+          {versions?.some((v) => v.label === "Rascunho do Escritor" || v.label === "Versão do Editor-chefe") && <LearnBox nodeId={node.id} projectId={projectId} />}
           <section>
             <p className="sp-empty">O texto é fotografado sozinho a cada ~10 min de edição. Você também pode salvar um marco.</p>
             <div className="row" style={{ gap: 6 }}>
@@ -224,5 +226,26 @@ export function SidePanel({
         </div>
       )}
     </div>
+  );
+}
+
+/** Compara o texto que a IA escreveu com o que você mudou e propõe regras para os agentes não repetirem os erros. */
+function LearnBox({ nodeId, projectId }: { nodeId: string; projectId: string }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [ok, setOk] = useState(false);
+  return (
+    <section className="sp-learn">
+      <p className="sp-empty">Este capítulo foi escrito pela IA. Depois de ajustar o texto do seu jeito, a IA compara com a versão dela e propõe regras para não repetir os mesmos erros.</p>
+      <button disabled={busy} onClick={async () => {
+        setBusy(true); setMsg(null); setOk(false);
+        try {
+          const r = await api.post<{ proposed: number; compared: number }>(`/manuscript/nodes/${nodeId}/learn`, {});
+          setOk(r.proposed > 0);
+          setMsg(r.proposed ? `${r.proposed} regra${r.proposed > 1 ? "s" : ""} proposta${r.proposed > 1 ? "s" : ""} a partir de ${r.compared} trechos que você mudou.` : `Comparei ${r.compared} trechos e não achei um padrão que valha virar regra.`);
+        } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
+      }}>{busy ? <IconLoader2 size={15} className="spin" /> : <IconSchool size={15} />} Aprender com minhas edições</button>
+      {msg && <p className="sp-empty">{msg} {ok && <Link to={`/worlds/${projectId}/agentes`}>Ver e aprovar em Agentes → Regras aprendidas</Link>}</p>}
+    </section>
   );
 }
