@@ -15,6 +15,7 @@ const STALE_MIN = 20;
 const normCategory = (agent: string, tipo?: string) => {
   const t = (tipo ?? "").toString().trim().slice(0, 60);
   if (agent === "dialogue" && /espelh|\beco\b|ecos\b/i.test(t)) return "troca espelhada";
+  if (agent === "critic") { const m = t.toLowerCase(); return /vered/.test(m) ? "veredito" : /cans/.test(m) ? "cansou" : /confus/.test(m) ? "confuso" : /clich/.test(m) ? "clichê" : /emo/.test(m) ? "faltou emoção" : t || null; }
   return t || null;
 }; // rodada "rodando" há mais que isso = perdida (ex.: o servidor reiniciou)
 
@@ -95,7 +96,9 @@ export async function reviewRoutes(app: FastifyInstance) {
     await expireStale(id);
     const [run] = await sql`SELECT ${RUN_COLS} FROM review_runs WHERE node_id = ${id} ORDER BY created_at DESC LIMIT 1`;
     if (!run) return { run: null, comments: [] };
-    const comments = await sql`SELECT ${COMMENT_COLS} FROM review_comments WHERE run_id = ${run.id} ORDER BY position, agent_key`;
+    // comentários de mudança na bíblia ficam visíveis até serem tratados, mesmo depois de rodadas novas
+    const comments = await sql`SELECT ${COMMENT_COLS} FROM review_comments WHERE run_id = ${run.id}
+      OR (node_id = ${id} AND category = 'mudança na bíblia' AND status = 'open') ORDER BY position, agent_key`;
     return { run, comments };
   });
 
