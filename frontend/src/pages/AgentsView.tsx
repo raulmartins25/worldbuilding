@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { IconRobot, IconRestore, IconChevronDown, IconChevronRight, IconCheck } from "@tabler/icons-react";
 import { api } from "../lib/api";
+import { RulesCard } from "./RulesCard";
 
 interface ModelInfo { id: string; label: string; vendor: string; price: [number, number]; note?: string; }
 interface Agent {
@@ -27,7 +28,7 @@ const WHERE_ACTIVE: Record<string, string> = {
   structure: REVIEW_WHERE, grammar: REVIEW_WHERE, repetition: REVIEW_WHERE,
   planner: "em uso em Próximo capítulo", writer: "em uso em Próximo capítulo", chief_editor: "em uso em Próximo capítulo",
   archivist: "em uso depois de aprovar um capítulo novo", summarizer: "completa resumos que faltam antes de planejar",
-  conductor: "em uso na Criação (mundos criados do zero)", guardian: "em uso ao aprovar cada fase da Criação", linguist: "em uso quando o Condutor sugere nomes", architect: "em uso na tela Roteiro (arco, capítulos e cenas)", casting: "em uso quando você pede sugestões de elenco",
+  conductor: "em uso na Criação (mundos criados do zero)", guardian: "em uso ao aprovar cada fase da Criação", linguist: "em uso quando o Condutor sugere nomes", critic: "em uso na Sala de Revisão e no Próximo capítulo", learner: "em uso em Regras aprendidas e em Aprender com minhas edições", architect: "em uso na tela Roteiro (arco, capítulos e cenas)", casting: "em uso quando você pede sugestões de elenco",
 };
 
 interface Usage { agent_key: string; calls: number; failures: number; cost_usd: number; }
@@ -187,6 +188,8 @@ export function AgentsView({ projectId }: { projectId: string }) {
             {showDlg && <pre className="agents-rule-text">{dlgText}</pre>}
           </section>
         )}
+
+        <RulesCard projectId={projectId} />
 
         {!agents && !err && <p className="muted">Carregando…</p>}
         {agents && GROUPS.map((g) => (
