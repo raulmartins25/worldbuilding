@@ -39,6 +39,37 @@ const LABEL: Record<string, string> = {
   continuity: "Continuidade", world_rules: "Regras do mundo", dialogue: "Diálogo", prose: "Prosa", structure: "Estrutura", grammar: "Gramática", repetition: "Repetição",
 };
 
+export interface NewJob {
+  bookId: string; afterNodeId?: string | null; title?: string; goal: string; words: number; povEntryId?: string | null;
+  notes?: string; reviewers: (typeof REVIEW_AGENTS)[number][]; outlineChapterId?: string | null;
+}
+/** Cria um trabalho de "Próximo capítulo" e começa o plano em segundo plano (usado pela tela e pela Estrutura). */
+export async function startChapterJob(pid: string, userId: string, b: NewJob, log?: (e: unknown) => void) {
+  const [book] = await sql`SELECT id FROM books WHERE id = ${b.bookId} AND project_id = ${pid}`;
+  if (!book) throw httpError(404, "book_not_found");
+  if (b.afterNodeId) {
+    const [n] = await sql`SELECT id FROM manuscript_nodes WHERE id = ${b.afterNodeId} AND book_id = ${b.bookId}`;
+    if (!n) throw httpError(400, "after_node_invalid");
+  }
+  let povTitle: string | null = null;
+  if (b.povEntryId) {
+    const [e] = await sql`SELECT title FROM entries WHERE id = ${b.povEntryId} AND project_id = ${pid}`;
+    if (!e) throw httpError(400, "pov_invalid");
+    povTitle = e.title as string;
+  }
+  await expireStale({ projectId: pid });
+  const [busy] = await sql`SELECT id FROM chapter_jobs WHERE project_id = ${pid} AND status IN ('planning', 'writing') LIMIT 1`;
+  if (busy) throw httpError(409, "Já tem um capítulo sendo planejado ou escrito neste mundo. Espere terminar.");
+  const brief = { title: b.title?.trim() || undefined, goal: b.goal, words: b.words, povEntryId: b.povEntryId ?? null, povTitle, notes: b.notes?.trim() || undefined,
+    reviewers: b.reviewers, outlineChapterId: b.outlineChapterId ?? null };
+  const [job] = await sql`
+    INSERT INTO chapter_jobs (project_id, user_id, book_id, after_node_id, brief, progress, step)
+    VALUES (${pid}, ${userId}, ${b.bookId}, ${b.afterNodeId ?? null}, ${sql.json(brief as never)}, ${sql.json(PLAN_STEPS as never)}, 'Preparando')
+    RETURNING ${JOB_COLS}`;
+  void runPlanning(job.id as string).catch((e) => log?.(e));
+  return job;
+}
+
 export async function chapterRoutes(app: FastifyInstance) {
   app.addHook("preHandler", app.authenticate);
 
@@ -73,27 +104,7 @@ export async function chapterRoutes(app: FastifyInstance) {
       words: z.number().int().min(300).max(12000), povEntryId: z.string().uuid().nullable().optional(),
       notes: z.string().max(4000).optional(), reviewers: z.array(z.enum(REVIEW_AGENTS)).max(REVIEW_AGENTS.length).default([]),
     }).parse(req.body);
-    const [book] = await sql`SELECT id FROM books WHERE id = ${b.bookId} AND project_id = ${pid}`;
-    if (!book) throw httpError(404, "book_not_found");
-    if (b.afterNodeId) {
-      const [n] = await sql`SELECT id FROM manuscript_nodes WHERE id = ${b.afterNodeId} AND book_id = ${b.bookId}`;
-      if (!n) throw httpError(400, "after_node_invalid");
-    }
-    let povTitle: string | null = null;
-    if (b.povEntryId) {
-      const [e] = await sql`SELECT title FROM entries WHERE id = ${b.povEntryId} AND project_id = ${pid}`;
-      if (!e) throw httpError(400, "pov_invalid");
-      povTitle = e.title as string;
-    }
-    await expireStale({ projectId: pid });
-    const [busy] = await sql`SELECT id FROM chapter_jobs WHERE project_id = ${pid} AND status IN ('planning', 'writing') LIMIT 1`;
-    if (busy) throw httpError(409, "Já tem um capítulo sendo planejado ou escrito neste mundo. Espere terminar.");
-    const brief = { title: b.title?.trim() || undefined, goal: b.goal, words: b.words, povEntryId: b.povEntryId ?? null, povTitle, notes: b.notes?.trim() || undefined, reviewers: b.reviewers };
-    const [job] = await sql`
-      INSERT INTO chapter_jobs (project_id, user_id, book_id, after_node_id, brief, progress, step)
-      VALUES (${pid}, ${req.user.sub}, ${b.bookId}, ${b.afterNodeId ?? null}, ${sql.json(brief as never)}, ${sql.json(PLAN_STEPS as never)}, 'Preparando')
-      RETURNING ${JOB_COLS}`;
-    void runPlanning(job.id as string).catch((e) => req.log.error({ err: e }, "plan_failed"));
+    const job = await startChapterJob(pid, req.user.sub, b, (e) => req.log.error({ err: e }, "plan_failed"));
     return { job };
   });
 
@@ -197,6 +208,8 @@ export async function chapterRoutes(app: FastifyInstance) {
         await tx`INSERT INTO manuscript_versions (node_id, body, word_count, label, auto) VALUES (${n.id}, ${tx.json(f as never)}, ${countWords(docText(f))}, 'Versão do Editor-chefe', false)`;
       }
       await tx`UPDATE chapter_jobs SET status = 'approved', node_id = ${n.id}, updated_at = now() WHERE id = ${id}`;
+      const oc = (job.brief as { outlineChapterId?: string | null }).outlineChapterId;
+      if (oc) await tx`UPDATE outline_chapters SET node_id = ${n.id}, job_id = ${id}, updated_at = now() WHERE id = ${oc}`;
       return n;
     });
     return { node };
@@ -218,6 +231,7 @@ export async function chapterRoutes(app: FastifyInstance) {
     const b = z.object({
       resumo: z.boolean().default(false), novas: z.array(z.number().int().min(0)).default([]),
       atualizacoes: z.array(z.number().int().min(0)).default([]), eventos: z.array(z.number().int().min(0)).default([]),
+      estados: z.boolean().default(false), revelacoes: z.boolean().default(false), promessas: z.boolean().default(false),
     }).parse(req.body);
     const [row] = await sql`SELECT archive, node_id, user_id FROM chapter_jobs WHERE id = ${id}`;
     const arch = row.archive as { status: string; proposal?: ArchiveProposal } | null;
@@ -228,7 +242,7 @@ export async function chapterRoutes(app: FastifyInstance) {
     const [proj] = await sql`SELECT user_id FROM projects WHERE id = ${j.project_id}`;
     const owner = proj.user_id as string;
     const chap = String(node.title);
-    const counts = { resumo: 0, novas: 0, atualizacoes: 0, eventos: 0, ignoradas: 0 };
+    const counts = { resumo: 0, novas: 0, atualizacoes: 0, eventos: 0, estados: 0, revelacoes: 0, promessas: 0, ignoradas: 0 };
 
     await sql.begin(async (tx) => {
       const findEntry = async (name: string) => {
@@ -274,6 +288,34 @@ export async function chapterRoutes(app: FastifyInstance) {
           if (pe) await tx`INSERT INTO relationships (project_id, source_id, target_id, type, label) VALUES (${j.project_id}, ${pe.id}, ${created.id}, 'participa_de', 'participa de')`;
         }
         counts.eventos++;
+      }
+      // continuidade: estado de cada personagem no fim do capítulo, quem descobriu qual segredo, promessas plantadas/pagas
+      const cap = Number(p.capitulo) || 0;
+      if (b.estados && cap) for (const e of p.estados ?? []) {
+        await tx`INSERT INTO char_states (project_id, name, chapter_number, location, physical, emotional, power, items, knows, source)
+          VALUES (${j.project_id}, ${String(e.personagem).slice(0, 120)}, ${cap}, ${e.onde ?? ""}, ${e.fisico ?? ""}, ${e.emocional ?? ""}, ${e.poder ?? ""}, ${e.itens ?? ""}, ${e.sabe ?? ""}, 'arquivista')
+          ON CONFLICT (project_id, lower(name), chapter_number) DO UPDATE SET location = EXCLUDED.location, physical = EXCLUDED.physical, emotional = EXCLUDED.emotional,
+            power = EXCLUDED.power, items = EXCLUDED.items, knows = EXCLUDED.knows, source = 'arquivista', updated_at = now()`;
+        counts.estados++;
+      }
+      if (b.revelacoes && cap) for (const rv of p.revelacoes ?? []) {
+        const [sct] = await tx`SELECT id, known_by FROM story_secrets WHERE project_id = ${j.project_id} AND lower(title) = lower(${rv.segredo})`;
+        if (!sct) { counts.ignoradas++; continue; }
+        if (/^leitor$/i.test(String(rv.quem).trim())) await tx`UPDATE story_secrets SET status = 'revelado', reader_learns = coalesce(reader_learns, ${cap}), updated_at = now() WHERE id = ${sct.id}`;
+        else {
+          const kb = (sct.known_by as { nome: string; desde: number }[]) ?? [];
+          if (!kb.some((k) => k.nome.toLowerCase() === String(rv.quem).toLowerCase())) {
+            await tx`UPDATE story_secrets SET known_by = ${tx.json([...kb, { nome: String(rv.quem).slice(0, 120), desde: cap }] as never)}, updated_at = now() WHERE id = ${sct.id}`;
+          }
+        }
+        counts.revelacoes++;
+      }
+      if (b.promessas && cap) for (const pr of p.promessas ?? []) {
+        const [row] = await tx`SELECT id FROM story_promises WHERE project_id = ${j.project_id} AND lower(title) = lower(${pr.titulo})`;
+        if (!row) { counts.ignoradas++; continue; }
+        if (pr.acao === "paga") await tx`UPDATE story_promises SET status = 'paga', payoff_chapter = ${cap}, updated_at = now() WHERE id = ${row.id}`;
+        else await tx`UPDATE story_promises SET planted_chapter = coalesce(planted_chapter, ${cap}), updated_at = now() WHERE id = ${row.id}`;
+        counts.promessas++;
       }
       await tx`UPDATE chapter_jobs SET archive = archive || ${tx.json({ status: "applied", applied: counts } as never)}, updated_at = now() WHERE id = ${id}`;
     });
