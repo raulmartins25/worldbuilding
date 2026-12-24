@@ -196,3 +196,55 @@ export function TaskCard({ t, projectId }: { t: NonNullable<Card["tarefa"]>; pro
     </div>
   );
 }
+
+interface ImpactItem { tipo: "cena" | "capitulo_planejado" | "capitulo" | "ficha"; ref: string; titulo: string; problema: string; correcao: any; estado: string; }
+interface Impact { id: string; title: string; before: string; after: string; status: string; result: { itens: ImpactItem[]; analisados?: number } | null; error: string | null; }
+const TIPO: Record<string, string> = { cena: "Cena roteirizada", capitulo_planejado: "Capítulo planejado", capitulo: "Capítulo escrito", ficha: "Ficha" };
+
+/** O que uma decisão alterada afeta, com a correção de cada item para o autor aplicar ou ignorar. */
+export function ImpactCard({ id, projectId }: { id: string; projectId: string }) {
+  const [imp, setImp] = useState<Impact | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const load = async () => { try { const r = await api.get<{ impact: Impact }>(`/projects/${projectId}/impacts/${id}`); setImp(r.impact); return r.impact; } catch (e) { setErr((e as Error).message); return null; } };
+  useEffect(() => {
+    let stop = false;
+    const tick = async () => { const i = await load(); if (!stop && i?.status === "running") window.setTimeout(tick, 3000); };
+    void tick();
+    return () => { stop = true; };
+  }, [id, projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+  async function act(i: number, action: "aplicar" | "ignorar") {
+    setErr(null);
+    try { await api.post(`/projects/${projectId}/impacts/${id}/items/${i}`, { action }); await load(); } catch (e) { setErr((e as Error).message); }
+  }
+  if (!imp) return <div className="st-impact"><IconLoader2 size={13} className="spin" /> Carregando…</div>;
+  const itens = imp.result?.itens ?? [];
+  const what = (it: ImpactItem) => {
+    const c = it.correcao ?? {};
+    if (it.tipo === "cena") return Object.entries(c.campos ?? {}).map(([k, v]) => `${k}: ${v}`).join(" · ");
+    if (it.tipo === "capitulo_planejado") return c.resumo ?? "";
+    if (it.tipo === "capitulo") return c.trecho ? `"${c.trecho}" → "${c.substituicao ?? ""}"` : "";
+    return c.nota ?? "";
+  };
+  return (
+    <div className="st-impact">
+      <div className="st-q-what"><IconAlertTriangle size={14} /> O que a mudança em "{imp.title}" afeta</div>
+      {imp.status === "running" && <div className="st-small muted"><IconLoader2 size={13} className="spin" /> O Guardião está procurando cenas, capítulos e fichas que usavam a versão antiga…</div>}
+      {imp.status === "failed" && <div className="st-small" style={{ color: "var(--danger)" }}>Não deu certo: {imp.error}</div>}
+      {imp.status === "done" && !itens.length && <div className="st-small"><IconCheck size={13} /> Nada do que já existe usava a versão antiga{imp.result?.analisados ? ` (${imp.result.analisados} itens conferidos)` : ""}.</div>}
+      {itens.map((it, i) => (
+        <div key={i} className={`st-impact-item st-${it.estado.replace(/\s/g, "_")}`}>
+          <div className="st-impact-head"><span className="st-impact-tipo">{TIPO[it.tipo] ?? it.tipo}</span><b className="grow">{it.titulo}</b>{it.estado !== "pendente" && <em>{it.estado}</em>}</div>
+          <div>{it.problema}</div>
+          {what(it) && <div className="st-impact-fix">Correção: {what(it)}</div>}
+          {it.estado === "pendente" && (
+            <div className="st-q-exits">
+              <button className="primary" onClick={() => void act(i, "aplicar")}>{it.tipo === "capitulo" ? "Mandar para a Sala de Revisão" : it.tipo === "ficha" ? "Anotar na ficha" : "Aplicar (volta para proposta)"}</button>
+              <button onClick={() => void act(i, "ignorar")}>Ignorar</button>
+            </div>
+          )}
+        </div>
+      ))}
+      {err && <div className="st-small" style={{ color: "var(--danger)" }}>{err}</div>}
+    </div>
+  );
+}
