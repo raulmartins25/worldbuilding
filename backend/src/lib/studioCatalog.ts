@@ -9,7 +9,7 @@ const T = (key: string, title: string, guide: string, required = false): Topic =
 export const SECTIONS: Record<string, string> = {
   intencao: "Intenção", premissa: "Premissa", trama: "Trama e segredos", estilo: "Voz e estilo",
   mundo: "Mundo", magia: "Magia", nomes: "Nomenclatura e fala", glossario: "Glossário",
-  personagens: "Personagens", lugares: "Lugares", tempo: "Linha do tempo", outros: "Outros",
+  personagens: "Personagens", lugares: "Lugares", tempo: "Linha do tempo", estrutura: "Estrutura", outros: "Outros",
 };
 
 export const PHASES: Phase[] = [
@@ -98,6 +98,17 @@ export const PHASES: Phase[] = [
       T("personagem.apoio", "Elenco de apoio", "Aliados, rival, mentor, confidente. Cada um precisa de algo que só ele faria."),
       T("personagem.mortes", "Quem morre", "Se alguém vai morrer: quando o leitor precisa se apegar e com que cenas."),
       T("personagem.relacoes", "Mapa de relações", "Quem briga com quem, quem protege quem."),
+    ],
+  },
+  {
+    key: "estrutura", title: "Estrutura e roteiro",
+    goal: "Montar a estrutura em camadas, cada uma aprovada antes da próxima: escolher a estrutura narrativa → arco do livro → lista de capítulos (com segredos e promessas) → roteiro completo das cenas do primeiro bloco. O trabalho pesado é do Arquiteto (ferramenta \"arquiteto\"); o autor revisa e aprova cada camada na tela Roteiro. Ofereça também o Diretor de elenco (ferramenta \"elenco\") quando o esqueleto existir.",
+    materialize: "",
+    topics: [
+      T("estrutura.modelo", "Estrutura narrativa", "Ofereça as estruturas da lista abaixo com a sua recomendação para ESTE livro.", true),
+      T("estrutura.arco", "Arco do livro aprovado", "Peça ao Arquiteto (camada arco) e espere o autor aprovar na tela Roteiro.", true),
+      T("estrutura.capitulos", "Lista de capítulos aprovada", "Peça ao Arquiteto (camada capitulos) depois do arco aprovado.", true),
+      T("estrutura.roteiro", "Roteiro das primeiras cenas aprovado", "Peça ao Arquiteto (camada cenas) para os 2 ou 3 primeiros capítulos.", true),
     ],
   },
 ];
