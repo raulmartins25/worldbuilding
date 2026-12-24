@@ -1,5 +1,6 @@
 // Sala de Revisão: contexto de cada revisor, prompts, contagem automática de repetições,
 // leitura da resposta (JSON) e ancoragem de cada comentário no trecho exato do texto.
+import { continuityFor } from "./outlineJobs";
 import { sql } from "../db/raw";
 import { citedEntries, entityBrief } from "./storyContext";
 import { echoReport } from "./dialogue";
@@ -17,6 +18,7 @@ export interface ReviewContext {
   cited: string;            // fichas citadas no texto
   characters: string;       // só personagens citados (para o revisor de diálogo)
   rules: string;            // fichas de regras do mundo (magia, religião, conhecimento, espécies)
+  story?: string;           // continuidade registrada na Estrutura (estado, segredos, promessas, o que não revelar)
 }
 
 export async function loadReviewContext(projectId: string, nodeId: string): Promise<ReviewContext> {
@@ -63,7 +65,14 @@ export async function loadReviewContext(projectId: string, nodeId: string): Prom
     n.summary && `Resumo que o autor escreveu: ${String(n.summary).slice(0, 1500)}`,
   ].filter(Boolean).join("\n");
 
+  // continuidade da Estrutura: número do capítulo (o do Roteiro, se este capítulo veio de lá; senão a posição no livro)
+  const chapterNode = n.kind === "scene" ? order.find((r) => r.id === order[idx]?.parent_id) ?? null : order[idx];
+  const [oc] = chapterNode ? await sql`SELECT id, number FROM outline_chapters WHERE node_id = ${chapterNode.id}` : [];
+  const chapterNum = oc ? Number(oc.number) : Math.max(1, order.filter((r) => r.kind === "chapter").findIndex((r) => r.id === chapterNode?.id) + 1);
+  const story = await continuityFor(projectId, chapterNum, (oc?.id as string) ?? null);
+
   return {
+    story,
     nodeId, title: n.title, kind: kindPt, text, words: Number(n.word_count ?? 0), where,
     previous, next: nx ? `- ${nx.title}: ${String(nx.summary).trim().slice(0, 1200)}` : "",
     cited: await entityBrief(projectId, citedIds, 14000),
@@ -216,8 +225,10 @@ export function buildPrompt(agent: ReviewAgent, ctx: ReviewContext, author: stri
   const r = ROLE[agent];
   const system = [r.intro, FORMAT(r.max, r.sug), author].filter(Boolean).join("\n\n");
   const blocks: (string | false)[] = [`## Onde estamos\n${ctx.where}`];
-  if (agent === "continuity") blocks.push(ctx.previous && `## O que aconteceu antes (resumos)\n${ctx.previous}`, ctx.cited && `## Fichas do mundo citadas\n${ctx.cited}`, ctx.rules && `## Regras do mundo\n${ctx.rules}`);
-  if (agent === "world_rules") blocks.push(ctx.rules && `## Regras do mundo\n${ctx.rules}`, ctx.cited && `## Fichas citadas\n${ctx.cited}`);
+  if (agent === "continuity") blocks.push(ctx.previous && `## O que aconteceu antes (resumos)\n${ctx.previous}`, ctx.cited && `## Fichas do mundo citadas\n${ctx.cited}`, ctx.rules && `## Regras do mundo\n${ctx.rules}`,
+    !!ctx.story && `## Continuidade registrada na Estrutura\n${ctx.story}`);
+  if (agent === "world_rules") blocks.push(ctx.rules && `## Regras do mundo\n${ctx.rules}`, ctx.cited && `## Fichas citadas\n${ctx.cited}`,
+    !!ctx.story && `## Continuidade registrada na Estrutura\n${ctx.story}`);
   if (agent === "dialogue") blocks.push(ctx.characters && `## Personagens citados\n${ctx.characters}`, `## Ecos detectados automaticamente\n${echoReport(ctx.text)}`);
   if (agent === "structure") blocks.push(ctx.previous && `## O que aconteceu antes (resumos)\n${ctx.previous}`, ctx.next && `## O que vem depois\n${ctx.next}`);
   if (agent === "repetition") blocks.push(`## Contagem automática\n${repetitionReport(ctx.text)}`);
