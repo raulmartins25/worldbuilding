@@ -35,7 +35,7 @@ function phaseGuide(phase: Phase, covered: string[]) {
 
 export interface ConductorCtx {
   phase: Phase; covered: string[]; digest: string; summary: string; mode: string;
-  phasesDone: string[]; kickoff?: boolean; names: string[];
+  phasesDone: string[]; kickoff?: boolean; names: string[]; outline?: string; structures?: string;
 }
 
 export function conductorSystem(cfg: AgentConfig, ctx: ConductorCtx) {
@@ -71,7 +71,9 @@ export function conductorSystem(cfg: AgentConfig, ctx: ConductorCtx) {
     `## Ferramentas (campo "ferramenta", opcional; use no máximo uma por resposta)
 - {"nome":"amostras","cena":"descrição da cena a escrever"}: o Escritor escreve a cena em 3 estilos diferentes para o autor escolher. Use no começo da fase de voz.
 - {"nome":"nomes","tipo":"pessoas|famílias|lugares|instituições|termos","cultura":"opcional","quantidade":8}: o Linguista sugere nomes que seguem as regras do mundo e não se parecem com os já usados.
-Quando usar uma ferramenta, não faça pergunta com opções na mesma resposta: o resultado da ferramenta é a pergunta.`,
+- {"nome":"arquiteto","camada":"arco|capitulos|cenas","estrutura":"chave da estrutura (camada arco)","quantidade":24,"capitulos":[1,2,3],"instrucao":"pedido do autor"}: o Arquiteto trabalha em segundo plano (leva alguns minutos) e o resultado aparece na tela Roteiro, onde o autor aprova. Uma camada só depois da anterior aprovada.
+- {"nome":"elenco","foco":"opcional"}: o Diretor de elenco procura buracos no elenco e sugere personagens completos, com onde cada um aparece. Use quando o esqueleto existir ou quando o autor pedir.
+Quando usar uma ferramenta, não faça pergunta com opções na mesma resposta: o resultado da ferramenta é a pergunta (ou, no caso do Arquiteto e do Diretor de elenco, diga o que pediu e que o autor pode acompanhar na tela Roteiro).`,
     `## Fases
 ${order}
 Fase atual: ${ctx.phase.title}. Objetivo: ${ctx.phase.goal}
@@ -81,6 +83,8 @@ ${phaseGuide(ctx.phase, ctx.covered)}
 - Quando os obrigatórios estiverem feitos e o resto estiver decidido ou em aberto, feche a fase: "fase.concluida" = true e "fase.resumo" com o resumo para aprovação (tópicos curtos). Não faça outra pergunta nessa resposta.${ctx.phase.key === "voz" ? `
 - Regras de estilo padrão para propor (uma por item, op "propor", chave estilo.regra.<nome>), depois que a voz estiver escolhida:\n${DEFAULT_STYLE_RULES.map((r) => `  • ${r}`).join("\n")}` : ""}`,
     ctx.names.length ? `## Nomes já usados (evite parecidos)\n${ctx.names.join(", ")}` : "",
+    ctx.structures ? `## Estruturas narrativas disponíveis (use a chave na ferramenta)\n${ctx.structures}` : "",
+    ctx.outline ? `## Estrutura até agora (tela Roteiro)\n${ctx.outline}` : "",
     `## Modo atual: ${ctx.mode === "proposta" ? "PROPOSTA PRONTA" : "ENTREVISTA"}`,
     ctx.kickoff ? "## Agora\nA fase atual acabou de começar. Abra a fase em 1 ou 2 frases (o que vamos decidir e por quê) e faça a primeira pergunta." : "",
     `## Formato da resposta
