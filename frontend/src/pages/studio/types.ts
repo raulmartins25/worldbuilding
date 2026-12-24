@@ -8,6 +8,7 @@ export interface Applied { op: string; key: string; title: string; status?: stri
 export interface Card {
   pergunta?: Question; amostras?: Sample[]; nomes?: NameSug[]; nomesTipo?: string; conflitos?: Conflict[];
   registros?: Applied[]; fase?: { concluida: boolean; fase: string; resumo: string; aprovada?: boolean };
+  tarefa?: { id: string | null; kind: string; label: string; error?: string };
 }
 export interface Msg { id: string; role: "user" | "assistant" | "note"; content: string; card: Card | null; meta: { display?: string; kind?: string; costUsd?: number }; created_at: string; }
 export interface PhaseInfo {
