@@ -2,11 +2,11 @@
 // a barra de fases e o painel da bíblia que cresce ao lado.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { IconSend, IconMicrophone, IconPlayerStop, IconLoader2, IconAlertTriangle, IconRefresh, IconCheck, IconBook2 } from "@tabler/icons-react";
+import { IconSend, IconMicrophone, IconPlayerStop, IconLoader2, IconAlertTriangle, IconRefresh, IconCheck, IconBook2, IconLayoutList } from "@tabler/icons-react";
 import { api, ApiError } from "../../lib/api";
 import { useDictation } from "../../lib/dictation";
 import { BiblePanel } from "./BiblePanel";
-import { ConflictCard, NamesCard, PhaseCard, QuestionCard, RecordChips, Rich, SamplesCard } from "./StudioCards";
+import { ConflictCard, NamesCard, PhaseCard, QuestionCard, RecordChips, Rich, SamplesCard, TaskCard } from "./StudioCards";
 import type { Item, LogRow, Msg, Overview, SendKind } from "./types";
 import "./studio.css";
 
@@ -127,6 +127,7 @@ export function StudioView({ projectId }: { projectId: string }) {
             );
           })}
         </div>
+        <Link className="st-roteiro-link" to={`/worlds/${projectId}/criacao/roteiro`} title="Arco, capítulos, roteiro das cenas, continuidade, segredos e elenco sugerido"><IconLayoutList size={15} /> Roteiro</Link>
         <div className="st-mode" role="group" aria-label="modo">
           <button className={ov.studio.mode === "entrevista" ? "on" : ""} onClick={() => void setMode("entrevista")} title="O Condutor pergunta e você decide">Entrevista</button>
           <button className={ov.studio.mode === "proposta" ? "on" : ""} onClick={() => void setMode("proposta")} title="O Condutor já traz propostas prontas para você ajustar">Proposta pronta</button>
@@ -154,6 +155,7 @@ export function StudioView({ projectId }: { projectId: string }) {
                   {c.registros && <RecordChips recs={c.registros} onAct={(id, a) => void act(id, a)} />}
                   {c.conflitos?.map((x) => <ConflictCard key={x.key} c={x} onResolve={(ch) => void resolveConflict(m.id, x.key, ch)} />)}
                   {c.amostras && <SamplesCard samples={c.amostras} active={active} onSend={send} />}
+                  {c.tarefa && <TaskCard t={c.tarefa} projectId={projectId} />}
                   {c.nomes && <NamesCard names={c.nomes} kind={c.nomesTipo} active={active} onSend={send} />}
                   {c.pergunta && <QuestionCard q={c.pergunta} active={active} onSend={send} onOther={focusInput} />}
                   {c.fase?.concluida && <PhaseCard f={c.fase} title={phaseTitle(c.fase.fase)} active={active || !c.fase.aprovada} onApprove={() => void approvePhase(c.fase!.fase, m.id)} onAdjust={focusInput} />}
@@ -164,8 +166,8 @@ export function StudioView({ projectId }: { projectId: string }) {
           {sending && <div className="st-msg bot"><div className="st-avatar">C</div><div className="st-typing"><span /><span /><span /> <em>O Condutor está pensando…</em></div></div>}
           {allDone && (
             <div className="st-done">
-              <IconCheck size={18} /> As fases de criação estão aprovadas e as fichas foram para o Universo. A próxima etapa (estrutura, roteiro de cenas e elenco sugerido) chega na próxima entrega.
-              <Link to={`/worlds/${projectId}`} className="nc-btn-link"><IconBook2 size={14} /> Ver o Universo</Link>
+              <IconCheck size={18} /> Todas as fases de criação estão aprovadas. Agora é escrever: abra o Roteiro e use "Escrever este capítulo" em cada capítulo roteirizado.
+              <Link to={`/worlds/${projectId}/criacao/roteiro?aba=capitulos`} className="nc-btn-link"><IconBook2 size={14} /> Abrir o Roteiro</Link>
             </div>
           )}
         </div>
