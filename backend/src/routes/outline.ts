@@ -10,7 +10,7 @@ import { JOB_LABEL, arcText, recordDecision, startOutlineJob, fold } from "../li
 import { upsertEntries, linkEntries } from "../lib/worldWriter";
 import { startChapterJob } from "./chapters";
 
-const DEFAULT_REVIEWERS = ["continuity", "world_rules", "dialogue", "prose", "repetition"] as const;
+const DEFAULT_REVIEWERS = ["continuity", "world_rules", "dialogue", "prose", "repetition", "critic"] as const;
 const slug = (s: string) => fold(s).replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) || "personagem";
 
 async function chapterOf(pid: string, id: string) {
