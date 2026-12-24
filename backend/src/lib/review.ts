@@ -5,7 +5,7 @@ import { sql } from "../db/raw";
 import { citedEntries, entityBrief } from "./storyContext";
 import { echoReport } from "./dialogue";
 
-export const REVIEW_AGENTS = ["continuity", "world_rules", "dialogue", "prose", "structure", "grammar", "repetition"] as const;
+export const REVIEW_AGENTS = ["continuity", "world_rules", "dialogue", "prose", "structure", "grammar", "repetition", "critic"] as const;
 export type ReviewAgent = (typeof REVIEW_AGENTS)[number];
 
 // ───────────────────────── contexto ─────────────────────────
@@ -215,6 +215,10 @@ const ROLE: Record<ReviewAgent, { intro: string; max: number; sug: "sempre" | "o
     "Você é o revisor de GRAMÁTICA de um romance em português do Brasil (norma culta, Acordo Ortográfico vigente). Aponte erros de ortografia, acentuação, " +
     "concordância, regência, crase, colocação pronominal gritante e pontuação (inclusive vírgulas que mudam o sentido e o uso do travessão em diálogos). " +
     "NÃO aponte escolhas de estilo nem a fala coloquial intencional de personagens. Um comentário por erro; o \"trecho\" deve ser curto (só o necessário para achar o erro)." },
+  critic: { max: 12, sug: "raro", intro:
+    "Você é um LEITOR EXPERIENTE do gênero deste livro (veja o Guia de Estilo do autor: gênero, público, tom). Leia como leitor, não como editor, e diga com franqueza: " +
+    "onde cansou (\"tipo\": \"cansou\"), onde ficou confuso (\"confuso\"), onde foi clichê (\"clichê\"), onde faltou emoção (\"faltou emoção\"). Cite o trecho exato em cada um. " +
+    "No fim, um comentário SEM trecho com \"tipo\": \"veredito\" e \"gravidade\": \"baixa\": o melhor momento do capítulo e se você leria o próximo, e por quê. Não reescreva o texto (\"sugestao\" vazia), não corrija gramática." },
   repetition: { max: 20, sug: "opcional", intro:
     "Você é o revisor de REPETIÇÃO de um romance. Um programa já contou as repetições do texto (lista abaixo). Sua tarefa é julgar quais incomodam de verdade " +
     "o leitor e quais são aceitáveis (nomes próprios, palavras sem sinônimo bom, repetição intencional de efeito). Para cada repetição que vale corrigir, " +
@@ -230,6 +234,7 @@ export function buildPrompt(agent: ReviewAgent, ctx: ReviewContext, author: stri
   if (agent === "world_rules") blocks.push(ctx.rules && `## Regras do mundo\n${ctx.rules}`, ctx.cited && `## Fichas citadas\n${ctx.cited}`,
     !!ctx.story && `## Continuidade registrada na Estrutura\n${ctx.story}`);
   if (agent === "dialogue") blocks.push(ctx.characters && `## Personagens citados\n${ctx.characters}`, `## Ecos detectados automaticamente\n${echoReport(ctx.text)}`);
+  if (agent === "critic") blocks.push(ctx.previous && `## O que aconteceu antes (resumos)\n${ctx.previous.slice(-3000)}`);
   if (agent === "structure") blocks.push(ctx.previous && `## O que aconteceu antes (resumos)\n${ctx.previous}`, ctx.next && `## O que vem depois\n${ctx.next}`);
   if (agent === "repetition") blocks.push(`## Contagem automática\n${repetitionReport(ctx.text)}`);
   blocks.push(`## TEXTO A REVISAR (${ctx.kind} "${ctx.title}")\n${ctx.text}`);
