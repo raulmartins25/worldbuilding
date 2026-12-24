@@ -19,6 +19,10 @@ interface Proposal {
   novas_fichas: { tipo: string; titulo: string; resumo?: string; apelidos?: string[]; existe?: boolean }[];
   atualizacoes: { ficha: string; nota: string; encontrada?: boolean }[];
   eventos: { titulo: string; quando?: string; descricao?: string; participantes?: string[] }[];
+  estados?: { personagem: string; onde?: string; fisico?: string; emocional?: string; poder?: string; itens?: string; sabe?: string }[];
+  revelacoes?: { segredo: string; quem: string }[];
+  promessas?: { titulo: string; acao: "plantada" | "paga" }[];
+  capitulo?: number;
 }
 interface Job {
   id: string; bookId: string; afterNodeId: string | null; status: "planning" | "plan_ready" | "writing" | "ready" | "approved" | "discarded" | "failed";
@@ -281,6 +285,8 @@ function BriefForm({ projectId, books, nodes, chars, initialAfter, onCreated, on
   }
 
   return (
+    <>
+    <FromOutline projectId={projectId} onCreated={onCreated} onError={onError} />
     <div className="nc-card nc-form">
       <p className="muted nc-intro">Diga o que precisa acontecer. O Planejador monta as cenas usando o que já aconteceu e as fichas do mundo; você revisa o plano antes de qualquer texto ser escrito.</p>
       <div className="nc-row">
@@ -339,6 +345,7 @@ function BriefForm({ projectId, books, nodes, chars, initialAfter, onCreated, on
         </button>
       </div>
     </div>
+    </>
   );
 }
 
@@ -488,6 +495,41 @@ function ReadyView({ job, busy, onAct, onApproved, onDiscard }: {
   );
 }
 
+interface Planned { id: string; number: number; title: string; pov: string; scenes: number; approved: number; ready: boolean; inProgress: boolean; job_id: string | null; }
+/** Atalho para escrever um capítulo planejado no Roteiro: o plano já vem das cenas aprovadas. */
+function FromOutline({ projectId, onCreated, onError }: { projectId: string; onCreated: (id: string) => void; onError: (m: string | null) => void }) {
+  const [list, setList] = useState<Planned[]>([]);
+  const [sel, setSel] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.get<{ chapters: Planned[] }>(`/projects/${projectId}/outline/planned`).then((r) => { setList(r.chapters); setSel(r.chapters.find((c) => c.ready && !c.inProgress)?.id ?? ""); }).catch(() => setList([])); }, [projectId]);
+  if (!list.length) return null;
+  const c = list.find((x) => x.id === sel);
+  return (
+    <div className="nc-card nc-form nc-outline">
+      <h3>Escrever um capítulo do Roteiro</h3>
+      <p className="muted nc-small">O plano vem das cenas aprovadas no Roteiro, cada uma com o roteiro completo (quem está em cena e como chega, o que cada um sabe, o que não pode ser revelado, regras do mundo, tratamento). O Planejador não é chamado.</p>
+      <div className="nc-row">
+        <label className="grow">Capítulo planejado
+          <select value={sel} onChange={(e) => setSel(e.target.value)}>
+            <option value="">— escolha —</option>
+            {list.map((x) => <option key={x.id} value={x.id} disabled={!x.ready && !x.inProgress}>
+              Cap. {x.number} — {x.title}{x.inProgress ? " (em andamento)" : x.ready ? ` (${x.scenes} cenas aprovadas)` : x.scenes ? " (roteiro não aprovado)" : " (sem roteiro)"}
+            </option>)}
+          </select>
+        </label>
+        {c?.inProgress && c.job_id ? <Link className="nc-btn-link" to={`/worlds/${projectId}/manuscrito/novo-capitulo/${c.job_id}`}>Ver o capítulo em andamento</Link>
+          : <button className="primary" disabled={!c?.ready || busy} onClick={async () => {
+              setBusy(true); onError(null);
+              try { const r = await api.post<{ job: { id: string } }>(`/projects/${projectId}/outline/chapters/${sel}/write`, {}); onCreated(r.job.id); }
+              catch (e) { onError(errMsg(e)); } finally { setBusy(false); }
+            }}>Escrever este capítulo</button>}
+        <Link className="nc-btn-link" to={`/worlds/${projectId}/criacao/roteiro?aba=capitulos${c ? `&cap=${c.number}` : ""}`}>Abrir o Roteiro</Link>
+      </div>
+      <p className="muted nc-small">Ou escreva um capítulo livre logo abaixo, como antes.</p>
+    </div>
+  );
+}
+
 // ───────────────────────── 4. aprovado + Arquivista ─────────────────────────
 
 function ApprovedView({ job, base, busy, onAct }: { job: Job; base: string; busy: boolean; onAct: (fn: () => Promise<unknown>) => Promise<void> }) {
@@ -495,6 +537,7 @@ function ApprovedView({ job, base, busy, onAct }: { job: Job; base: string; busy
   const p = a?.proposal;
   const [sel, setSel] = useState<{ resumo: boolean; novas: Set<number>; atualizacoes: Set<number>; eventos: Set<number> }>(
     { resumo: true, novas: new Set(), atualizacoes: new Set(), eventos: new Set() });
+  const [cont, setCont] = useState({ estados: true, revelacoes: true, promessas: true });
   useEffect(() => {
     const idx = <T,>(l: T[], ok: (x: T) => boolean) => new Set(l.map((x, i) => (ok(x) ? i : -1)).filter((i) => i >= 0));
     if (p) setSel({ resumo: !!p.resumo, novas: idx(p.novas_fichas, (f) => !f.existe), atualizacoes: idx(p.atualizacoes, (a) => a.encontrada !== false), eventos: new Set(p.eventos.map((_, i) => i)) });
@@ -518,7 +561,7 @@ function ApprovedView({ job, base, busy, onAct }: { job: Job; base: string; busy
             <button disabled={busy} onClick={() => onAct(() => api.post(`/chapter-jobs/${job.id}/archive`, {}))}>Tentar de novo</button></div>
         )}
         {a?.status === "applied" && a.applied && (
-          <div className="nc-applied"><IconCheck size={16} /> Aplicado: {a.applied.resumo ? "resumo, " : ""}{a.applied.novas} fichas novas, {a.applied.atualizacoes} anotações, {a.applied.eventos} eventos
+          <div className="nc-applied"><IconCheck size={16} /> Aplicado: {a.applied.resumo ? "resumo, " : ""}{a.applied.novas} fichas novas, {a.applied.atualizacoes} anotações, {a.applied.eventos} eventos{a.applied.estados ? `, ${a.applied.estados} estados` : ""}{a.applied.revelacoes ? `, ${a.applied.revelacoes} revelações` : ""}{a.applied.promessas ? `, ${a.applied.promessas} promessas` : ""}
             {a.applied.ignoradas ? <span className="muted"> ({a.applied.ignoradas} ignorados: já existiam ou a ficha não foi encontrada)</span> : null}</div>
         )}
         {a?.status === "ready" && p && (
@@ -542,10 +585,23 @@ function ApprovedView({ job, base, busy, onAct }: { job: Job; base: string; busy
               <label key={i} className="nc-check"><input type="checkbox" checked={sel.eventos.has(i)} onChange={() => tog("eventos", i)} />
                 <span><b>{ev.titulo}</b>{ev.quando ? <span className="muted"> · {ev.quando}</span> : null}<br />{ev.descricao}{ev.participantes?.length ? <span className="muted"> — {ev.participantes.join(", ")}</span> : null}</span></label>
             ))}
-            {!p.resumo && !p.novas_fichas.length && !p.atualizacoes.length && !p.eventos.length && <p className="muted">O Arquivista não achou nada para atualizar.</p>}
+            {(p.estados?.length || p.revelacoes?.length || p.promessas?.length) ? <div className="nc-label">Continuidade{p.capitulo ? ` (fim do capítulo ${p.capitulo})` : ""}</div> : null}
+            {p.estados && p.estados.length > 0 && (
+              <label className="nc-check"><input type="checkbox" checked={cont.estados} onChange={(e) => setCont({ ...cont, estados: e.target.checked })} />
+                <span><b>Estado dos personagens</b>{p.estados.map((e, i) => <span key={i}><br />{e.personagem}: {[e.onde, e.fisico, e.emocional, e.poder && `poder: ${e.poder}`, e.itens && `com: ${e.itens}`, e.sabe && `sabe: ${e.sabe}`].filter(Boolean).join(" · ")}</span>)}</span></label>
+            )}
+            {p.revelacoes && p.revelacoes.length > 0 && (
+              <label className="nc-check"><input type="checkbox" checked={cont.revelacoes} onChange={(e) => setCont({ ...cont, revelacoes: e.target.checked })} />
+                <span><b>Quem descobriu o quê</b>{p.revelacoes.map((r, i) => <span key={i}><br />{r.quem === "leitor" ? "O leitor" : r.quem} descobriu: {r.segredo}</span>)}</span></label>
+            )}
+            {p.promessas && p.promessas.length > 0 && (
+              <label className="nc-check"><input type="checkbox" checked={cont.promessas} onChange={(e) => setCont({ ...cont, promessas: e.target.checked })} />
+                <span><b>Promessas</b>{p.promessas.map((r, i) => <span key={i}><br />{r.titulo}: {r.acao}</span>)}</span></label>
+            )}
+            {!p.resumo && !p.novas_fichas.length && !p.atualizacoes.length && !p.eventos.length && !p.estados?.length && <p className="muted">O Arquivista não achou nada para atualizar.</p>}
             <div className="nc-actions">
               <button className="primary" disabled={busy} onClick={() => onAct(() => api.post(`/chapter-jobs/${job.id}/archive/apply`, {
-                resumo: sel.resumo, novas: [...sel.novas], atualizacoes: [...sel.atualizacoes], eventos: [...sel.eventos],
+                resumo: sel.resumo, novas: [...sel.novas], atualizacoes: [...sel.atualizacoes], eventos: [...sel.eventos], ...cont,
               }))}><IconCheck size={15} /> Aplicar o que está marcado</button>
             </div>
           </div>
