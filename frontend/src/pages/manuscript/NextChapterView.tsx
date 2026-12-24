@@ -38,7 +38,7 @@ interface IdxEntry { id: string; title: string; type: string; }
 const usd = (v: number | null | undefined) => (v == null ? "?" : `US$ ${v > 0 && v < 0.01 ? v.toFixed(3).replace(".", ",") : v.toFixed(2).replace(".", ",")}`);
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error)?.message ?? String(e));
 const REVIEWERS = ["continuity", "world_rules", "dialogue", "prose", "structure", "repetition", "grammar"];
-const DEFAULT_REVIEWERS = ["continuity", "world_rules", "dialogue", "prose", "repetition"];
+const DEFAULT_REVIEWERS = ["continuity", "world_rules", "dialogue", "prose", "repetition", "critic"];
 const STATUS_PT: Record<Job["status"], string> = {
   planning: "planejando", plan_ready: "plano pronto", writing: "escrevendo", ready: "pronto para aprovar",
   approved: "aprovado", discarded: "descartado", failed: "parou com erro",
