@@ -7,6 +7,7 @@ import {
   IconChevronDown, IconChevronRight, IconArrowBackUp, IconUsers, IconMessageCircle, IconX,
 } from "@tabler/icons-react";
 import { api, ApiError } from "../../lib/api";
+import { ImpactCard } from "./StudioCards";
 import "./roteiro.css";
 
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error)?.message ?? String(e));
@@ -29,7 +30,7 @@ interface Outline {
   arc: { structure: string | null; beats: ArcBeat[]; status: string; notes: string } | null; chapters: Chapter[]; states: State[]; secrets: Secret[]; promises: Promise_[];
   jobs: Job[]; jobLabels: Record<string, string>; structures: Structure[];
 }
-type Tab = "arco" | "capitulos" | "continuidade" | "segredos" | "elenco";
+type Tab = "arco" | "capitulos" | "continuidade" | "segredos" | "elenco" | "mudancas";
 
 function Curve({ s, big }: { s: Structure; big?: boolean }) {
   const W = big ? 720 : 200, H = big ? 150 : 56, pad = big ? 16 : 5;
@@ -78,7 +79,7 @@ export function RoteiroView({ projectId }: { projectId: string }) {
       </header>
       <nav className="rt-tabs">
         {([["arco", "Arco"], ["capitulos", `Capítulos e cenas${o.chapters.length ? ` (${o.chapters.length})` : ""}`], ["continuidade", "Continuidade"],
-          ["segredos", `Segredos e promessas${nOpenPromises ? ` ·${nOpenPromises}` : ""}`], ["elenco", "Elenco sugerido"]] as [Tab, string][]).map(([k, l]) => (
+          ["segredos", `Segredos e promessas${nOpenPromises ? ` ·${nOpenPromises}` : ""}`], ["elenco", "Elenco sugerido"], ["mudancas", "Mudanças"]] as [Tab, string][]).map(([k, l]) => (
           <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>
         ))}
       </nav>
@@ -92,6 +93,7 @@ export function RoteiroView({ projectId }: { projectId: string }) {
       {tab === "continuidade" && <StatesTab o={o} onAct={act} base={base} />}
       {tab === "segredos" && <SecretsTab o={o} onAct={act} base={base} />}
       {tab === "elenco" && <CastingTab o={o} busy={busy || !!running} onJob={job} onAct={act} base={base} />}
+      {tab === "mudancas" && <ChangesTab projectId={projectId} />}
     </div>
   );
 }
@@ -528,6 +530,25 @@ function CastingTab({ o, busy, onJob, onAct, base }: { o: Outline; busy: boolean
           </div>
         );
       })}
+    </div>
+  );
+}
+
+// ───────────── Mudanças (propagação) ─────────────
+function ChangesTab({ projectId }: { projectId: string }) {
+  const [list, setList] = useState<{ id: string; title: string; before: string; after: string; created_at: string }[] | null>(null);
+  useEffect(() => { api.get<{ impacts: typeof list }>(`/projects/${projectId}/impacts`).then((r) => setList(r.impacts)).catch(() => setList([])); }, [projectId]);
+  return (
+    <div className="rt-body">
+      <p className="muted">Quando você muda uma decisão da bíblia (na conversa ou no painel), o Guardião procura o que usava a versão antiga (cenas roteirizadas, capítulos planejados, capítulos escritos e fichas) e propõe a correção de cada um. Nos capítulos já escritos, a correção vai para a Sala de Revisão como um comentário, para você aplicar no editor.</p>
+      {list === null && <p className="muted"><IconLoader2 size={14} className="spin" /> Carregando…</p>}
+      {list && !list.length && <p className="muted rt-small">Nenhuma mudança ainda.</p>}
+      {list?.map((c) => (
+        <div key={c.id} className="rt-change">
+          <div className="muted rt-small">{new Date(c.created_at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} · antes: <s>{c.before.slice(0, 140)}</s> → {c.after.slice(0, 140)}</div>
+          <ImpactCard id={c.id} projectId={projectId} />
+        </div>
+      ))}
     </div>
   );
 }
