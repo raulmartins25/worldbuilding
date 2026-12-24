@@ -668,3 +668,13 @@ body { overflow-x: hidden; }
 .agents-rule-head input { width: auto; margin-top: 3px; }
 .agents-rule-toggle { align-self: flex-start; font-size: 12.5px; padding: 3px 10px; }
 .agents-rule-text { white-space: pre-wrap; font-family: var(--font-sans); font-size: 12.5px; line-height: 1.5; background: var(--panel-2); border-radius: 8px; padding: 10px 12px; margin: 0; }
+
+/* capítulos planejados no Roteiro (lista do Manuscrito) */
+.binder-planned { margin-top: 10px; border-top: 1px dashed var(--border-strong); padding-top: 6px; }
+.binder-planned-head { display: flex; align-items: center; gap: 5px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 2px 8px 4px; }
+.binder-row.planned { text-decoration: none; color: var(--muted); opacity: .9; }
+.binder-row.planned .binder-title { font-style: italic; }
+.binder-plan-tag { font-size: 10px; font-weight: 700; padding: 0 6px; border-radius: 99px; background: var(--panel-2); color: var(--muted); margin-left: auto; white-space: nowrap; }
+.binder-plan-tag.ready { background: color-mix(in srgb, var(--success) 14%, var(--panel)); color: color-mix(in srgb, var(--success) 75%, var(--text)); }
+.nc-outline h3 { margin: 0 0 4px; font-size: 15px; }
+.nc-outline .nc-row { align-items: flex-end; }
