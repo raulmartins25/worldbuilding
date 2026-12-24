@@ -6,7 +6,7 @@ import { IconSend, IconMicrophone, IconPlayerStop, IconLoader2, IconAlertTriangl
 import { api, ApiError } from "../../lib/api";
 import { useDictation } from "../../lib/dictation";
 import { BiblePanel } from "./BiblePanel";
-import { ConflictCard, NamesCard, PhaseCard, QuestionCard, RecordChips, Rich, SamplesCard, TaskCard } from "./StudioCards";
+import { ConflictCard, ImpactCard, NamesCard, PhaseCard, QuestionCard, RecordChips, Rich, SamplesCard, TaskCard } from "./StudioCards";
 import type { Item, LogRow, Msg, Overview, SendKind } from "./types";
 import "./studio.css";
 
@@ -143,7 +143,12 @@ export function StudioView({ projectId }: { projectId: string }) {
       <section className="st-chat">
         <div className="st-msgs" ref={listRef}>
           {msgs.map((m) => {
-            if (m.role === "note") return <div key={m.id} className="st-note">{m.content}</div>;
+            if (m.role === "note") return (
+              <div key={m.id} className="st-note-wrap">
+                <div className="st-note">{m.content}</div>
+                {m.card?.impacto && <ImpactCard id={m.card.impacto} projectId={projectId} />}
+              </div>
+            );
             if (m.role === "user") return <div key={m.id} className="st-msg user"><div className="st-bubble">{m.meta?.display ?? m.content}</div></div>;
             const c = m.card ?? {};
             const active = m.id === lastAssistant && !sending;
@@ -156,6 +161,7 @@ export function StudioView({ projectId }: { projectId: string }) {
                   {c.conflitos?.map((x) => <ConflictCard key={x.key} c={x} onResolve={(ch) => void resolveConflict(m.id, x.key, ch)} />)}
                   {c.amostras && <SamplesCard samples={c.amostras} active={active} onSend={send} />}
                   {c.tarefa && <TaskCard t={c.tarefa} projectId={projectId} />}
+                  {c.impactos?.map((iid) => <ImpactCard key={iid} id={iid} projectId={projectId} />)}
                   {c.nomes && <NamesCard names={c.nomes} kind={c.nomesTipo} active={active} onSend={send} />}
                   {c.pergunta && <QuestionCard q={c.pergunta} active={active} onSend={send} onOther={focusInput} />}
                   {c.fase?.concluida && <PhaseCard f={c.fase} title={phaseTitle(c.fase.fase)} active={active || !c.fase.aprovada} onApprove={() => void approvePhase(c.fase!.fase, m.id)} onAdjust={focusInput} />}
