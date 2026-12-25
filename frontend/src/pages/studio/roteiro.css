@@ -111,6 +111,13 @@
 .rt-apps.adj { background: color-mix(in srgb, var(--warn) 7%, var(--panel)); }
 
 @media (max-width: 760px) {
+  .rt-head { gap: 8px; align-items: center; }
+  .rt-head h2 { font-size: 1.2rem; margin: 0; }
+  .rt-head p { display: none; }
+  .rt-head .nc-btn-link { font-size: 13px; padding: 6px 10px; }
+  .rt-tabs { -webkit-mask-image: linear-gradient(to right, #000 85%, transparent); mask-image: linear-gradient(to right, #000 85%, transparent); scrollbar-width: none; }
+  .rt-tabs::-webkit-scrollbar { display: none; }
+  .rt-tabs::after { content: ""; flex: 0 0 28px; }
   .rt-ch-body { padding-left: 14px; }
   .rt-field { grid-template-columns: 1fr; gap: 1px; }
   .rt-pres-e { grid-template-columns: 1fr 1fr; }
