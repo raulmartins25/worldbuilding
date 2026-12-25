@@ -67,7 +67,7 @@ export async function runAgent(
       const r = await chatCall(messages, { model, temperature: cfg.temperature, maxTokens: meta.maxTokens });
       const ms = Date.now() - t0;
       const costUsd = r.cost ?? estimateCost(model, r.tokensIn, r.tokensOut);
-      await logRun(meta, cfg.key, model, r.tokensIn, r.tokensOut, costUsd, true, ms);
+      await logRun(meta, cfg.key, model, r.tokensIn, r.tokensOut, costUsd, true, ms, undefined, r);
       return { text: r.text, model, usedFallback: i > 0, tokensIn: r.tokensIn, tokensOut: r.tokensOut, costUsd, ms };
     } catch (e) {
       lastErr = e;
@@ -97,10 +97,12 @@ const isNoCredit = (m: string) => /openai_chat_402/.test(m) && !isBusyCredit(m);
 async function logRun(
   meta: { projectId: string; userId?: string; action?: string },
   key: string, model: string, tin: number, tout: number, cost: number, ok: boolean, ms: number, error?: string,
+  usage?: { cachedTokens?: number; cacheWriteTokens?: number; reasoningTokens?: number },
 ) {
   try {
     await sql`
-      INSERT INTO ai_runs (project_id, user_id, agent_key, action, model, tokens_in, tokens_out, cost_usd, ok, ms, error)
-      VALUES (${meta.projectId}, ${meta.userId ?? null}, ${key}, ${meta.action ?? null}, ${model}, ${tin}, ${tout}, ${cost}, ${ok}, ${ms}, ${error?.slice(0, 500) ?? null})`;
+      INSERT INTO ai_runs (project_id, user_id, agent_key, action, model, tokens_in, tokens_out, cost_usd, ok, ms, error, cached_tokens, cache_write_tokens, reasoning_tokens)
+      VALUES (${meta.projectId}, ${meta.userId ?? null}, ${key}, ${meta.action ?? null}, ${model}, ${tin}, ${tout}, ${cost}, ${ok}, ${ms}, ${error?.slice(0, 500) ?? null},
+        ${usage?.cachedTokens ?? null}, ${usage?.cacheWriteTokens ?? null}, ${usage?.reasoningTokens ?? null})`;
   } catch { /* registro de uso nunca derruba a chamada */ }
 }
