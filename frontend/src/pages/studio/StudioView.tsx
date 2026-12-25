@@ -2,9 +2,10 @@
 // a barra de fases e o painel da bíblia que cresce ao lado.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { IconSend, IconMicrophone, IconPlayerStop, IconLoader2, IconAlertTriangle, IconRefresh, IconCheck, IconBook2, IconLayoutList } from "@tabler/icons-react";
+import { IconSend, IconMicrophone, IconPlayerStop, IconLoader2, IconAlertTriangle, IconRefresh, IconCheck, IconBook2, IconLayoutList, IconChevronDown } from "@tabler/icons-react";
 import { api, ApiError } from "../../lib/api";
 import { useDictation } from "../../lib/dictation";
+import { useIsMobile } from "../../lib/useIsMobile";
 import { BiblePanel } from "./BiblePanel";
 import { ConflictCard, ImpactCard, NamesCard, PhaseCard, QuestionCard, RecordChips, Rich, SamplesCard, TaskCard } from "./StudioCards";
 import type { Item, LogRow, Msg, Overview, SendKind } from "./types";
@@ -25,6 +26,8 @@ export function StudioView({ projectId }: { projectId: string }) {
   const [draft, setDraft] = useState("");
   const [viaVoice, setViaVoice] = useState(false);
   const [mobileTab, setMobileTab] = useState<"chat" | "biblia">("chat");
+  const narrow = useIsMobile(900);
+  const [phasesOpen, setPhasesOpen] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -130,7 +133,33 @@ export function StudioView({ projectId }: { projectId: string }) {
   return (
     <div className={`st-layout m-${mobileTab}`}>
       <header className="st-bar">
-        <div className="st-phases">
+        {narrow ? (() => {
+          const ci = Math.max(0, ov.phases.findIndex((p) => p.current));
+          const cur = ov.phases[ci];
+          const pct = cur?.progress.total ? Math.round((cur.progress.covered.length / cur.progress.total) * 100) : 0;
+          return (
+            <div className="st-phase-pick">
+              <button className="st-phase-cur" onClick={() => setPhasesOpen((v) => !v)} aria-expanded={phasesOpen}>
+                <span className="st-phase-n">{ci + 1}</span>
+                <span className="st-phase-cur-t"><small>Fase {ci + 1} de {ov.phases.length}</small>{cur?.title}</span>
+                <span className="st-phase-bar"><span style={{ width: `${pct}%` }} /></span>
+                {ov.phases.some((p) => p.materialize?.status === "running") && <IconLoader2 size={13} className="spin" />}
+                <IconChevronDown size={16} />
+              </button>
+              {phasesOpen && (
+                <div className="st-phase-list" onClick={() => setPhasesOpen(false)}>
+                  {ov.phases.map((p, i) => (
+                    <button key={p.key} className={`st-phase${p.current ? " on" : ""}${p.done ? " done" : ""}`} onClick={() => void goPhase(p.key)}>
+                      <span className="st-phase-n">{p.done ? <IconCheck size={12} /> : i + 1}</span>
+                      <span className="grow">{p.title}<small className="muted"> · {p.done ? "aprovada" : p.current ? "agora" : `${p.progress.covered.length}/${p.progress.total}`}</small></span>
+                      {p.materialize?.stale && <span className="st-dot" title="Fichas desatualizadas" />}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })() : <div className="st-phases">
           {ov.phases.map((p, i) => {
             const pct = p.progress.total ? Math.round((p.progress.covered.length / p.progress.total) * 100) : 0;
             return (
@@ -143,7 +172,7 @@ export function StudioView({ projectId }: { projectId: string }) {
               </button>
             );
           })}
-        </div>
+        </div>}
         <Link className="st-roteiro-link" to={`/worlds/${projectId}/criacao/roteiro`} title="Arco, capítulos, roteiro das cenas, continuidade, segredos e elenco sugerido"><IconLayoutList size={15} /> Roteiro</Link>
         <div className="st-mode" role="group" aria-label="modo">
           <button className={ov.studio.mode === "entrevista" ? "on" : ""} onClick={() => void setMode("entrevista")} title="O Condutor pergunta e você decide">Entrevista</button>
@@ -155,7 +184,7 @@ export function StudioView({ projectId }: { projectId: string }) {
         </div>
       </header>
 
-      <MaterializeLine ov={ov} onRun={async (k) => { try { await api.post(`${base}/phase/${k}/materialize`, {}); await loadOv(); } catch (e) { setErr(errMsg(e)); } }} />
+      <MaterializeLine ov={ov} onlyAttention={narrow} onRun={async (k) => { try { await api.post(`${base}/phase/${k}/materialize`, {}); await loadOv(); } catch (e) { setErr(errMsg(e)); } }} />
 
       <section className="st-chat">
         <div className="st-msgs" ref={listRef}>
@@ -222,8 +251,9 @@ export function StudioView({ projectId }: { projectId: string }) {
   );
 }
 
-function MaterializeLine({ ov, onRun }: { ov: Overview; onRun: (phase: string) => void }) {
-  const done = ov.phases.filter((p) => p.done || p.materialize);
+function MaterializeLine({ ov, onRun, onlyAttention }: { ov: Overview; onRun: (phase: string) => void; onlyAttention?: boolean }) {
+  // no celular a faixa só aparece quando algo pede atenção (gerando, falhou ou desatualizado)
+  const done = ov.phases.filter((p) => (p.done || p.materialize) && (!onlyAttention || p.materialize?.status === "running" || p.materialize?.status === "failed" || p.materialize?.stale || (p.done && !p.materialize)));
   if (!done.length) return null;
   return (
     <div className="st-mat">
