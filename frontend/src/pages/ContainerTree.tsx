@@ -48,7 +48,7 @@ export function ContainerTree({ projectId, onOpen, onFrame, onNew, onImport, onW
     return (
       <div key={id}>
         <div
-          className="row"
+          className="row ct-row"
           style={{ gap: 3, paddingLeft: depth * 12, minHeight: 24 }}
           draggable
           onDragStart={(e) => { e.dataTransfer.setData(DND_ENTRY, id); e.dataTransfer.effectAllowed = "copy"; }}
@@ -58,14 +58,14 @@ export function ContainerTree({ projectId, onOpen, onFrame, onNew, onImport, onW
             <button onClick={() => toggle(id)} style={{ width: 16, padding: 0, border: "none", background: "transparent", color: "var(--muted)", fontSize: 10 }}>{open ? "▾" : "▸"}</button>
           ) : <span style={{ width: 16 }} />}
           <EntryIcon type={emap[id]?.type ?? "note"} size={15} color={meta.color} />
-          <span className="grow" onClick={() => onOpen(id)} title={emap[id]?.title} style={{ cursor: "grab", fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          <span className="grow ct-title" onClick={() => onOpen(id)} title={emap[id]?.title} style={{ cursor: "grab", fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {emap[id]?.title ?? "…"}
           </span>
           {isContainer && (
             <button onClick={() => onFrame(id)} title="criar moldura com os membros dentro" style={{ padding: "0 4px", border: "none", background: "transparent", color: "var(--muted)", fontSize: 12 }}>▦</button>
           )}
-          <button onClick={() => void remove(id)} title="excluir ficha" style={{ padding: "0 3px", border: "none", background: "transparent", color: "var(--muted)", display: "inline-flex" }}><IconTrash size={13} /></button>
-          <span title="arraste para o quadro" style={{ color: "var(--border-strong)", fontSize: 11, cursor: "grab", lineHeight: 1 }}>⠿</span>
+          <button className="ct-del" onClick={() => void remove(id)} title="excluir ficha" style={{ padding: "0 3px", border: "none", background: "transparent", color: "var(--muted)", display: "inline-flex" }}><IconTrash size={13} /></button>
+          <span className="ct-grip" title="arraste para o quadro" style={{ color: "var(--border-strong)", fontSize: 11, cursor: "grab", lineHeight: 1 }}>⠿</span>
         </div>
         {isContainer && open && kids.filter((k) => !seen.has(k)).map((k) => renderNode(k, depth + 1, new Set([...seen, id])))}
       </div>
