@@ -47,14 +47,14 @@ export function Worlds() {
   }
 
   return (
-    <div style={{ maxWidth: 880, margin: "0 auto", padding: "2rem 1rem" }}>
-      <div className="row">
+    <div className="worlds-page" style={{ maxWidth: 880, margin: "0 auto", padding: "2rem 1rem" }}>
+      <div className="row worlds-head">
         <h1 className="grow" style={{ margin: 0 }}>Seus mundos</h1>
-        <span className="muted">{user?.displayName ?? user?.email}</span>
+        <span className="muted worlds-user">{user?.displayName ?? user?.email}</span>
         <button onClick={logout}>Sair</button>
       </div>
 
-      <form className="row" style={{ marginTop: "1.5rem" }} onSubmit={createWorld}>
+      <form className="row worlds-new" style={{ marginTop: "1.5rem" }} onSubmit={createWorld}>
         <input className="grow" placeholder="Nome do novo mundo…" value={name} onChange={(e) => setName(e.target.value)} />
         <button className="primary" disabled={busy}>Criar</button>
         <button type="button" className="primary" disabled={busy} onClick={() => void createFromScratch()}
