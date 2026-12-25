@@ -230,14 +230,18 @@ input:focus, textarea:focus, select:focus {
 
 /* ── mobile / responsivo ─────────────────────────────────────────────────── */
 body { overflow-x: hidden; }
+.only-mobile { display: none; }
 .no-scrollbar { overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 
 @media (max-width: 768px) {
-  /* 16px nos campos evita o zoom automático do iOS ao focar */
+  /* 16px nos campos evita o zoom automático do iOS ao focar (vale também para campos com estilo próprio) */
   input, textarea, select { font-size: 16px; padding: 0.6rem 0.75rem; }
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select) { font-size: 16px !important; }
+  [contenteditable="true"] { font-size: max(16px, 1em); }
   button { padding: 0.55rem 0.85rem; }
   .hide-mobile { display: none !important; }
+  .only-mobile { display: inline !important; }
 
   /* modais viram folha de tela cheia */
   .modal-backdrop { padding: 0 !important; align-items: stretch !important; }
@@ -257,6 +261,56 @@ body { overflow-x: hidden; }
   }
   .focus-page { padding: 0 16px; margin-bottom: 46vh; }
   .focus-editor .ProseMirror { font-size: 1.1rem; }
+}
+
+/* ── celular: navegação do mundo ── */
+.m-nav { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--panel); flex-shrink: 0; }
+.m-areas { flex: 1; display: flex; }
+.m-areas button { flex: 1; padding: 7px 4px !important; font-size: 14px; }
+.m-more { flex-shrink: 0; width: 40px; height: 36px; padding: 0 !important; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; }
+.m-more.on { background: var(--panel-2); color: var(--accent); }
+.m-views { display: flex; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--panel); flex-shrink: 0;
+  -webkit-mask-image: linear-gradient(to right, #000 85%, transparent); mask-image: linear-gradient(to right, #000 85%, transparent); }
+.m-views button { flex-shrink: 0; padding: 6px 14px !important; border-radius: 999px; font-size: 13.5px; color: var(--muted); background: transparent; white-space: nowrap; }
+.m-views button.on { background: var(--accent); border-color: transparent; color: #fff; }
+.m-views::after { content: ""; flex: 0 0 24px; }
+.m-sheet-back { position: fixed; inset: 0; z-index: 60; background: rgba(15,18,30,.4); display: flex; align-items: flex-end; }
+.m-sheet { width: 100%; background: var(--panel); border-radius: 16px 16px 0 0; padding: 8px 12px calc(14px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 4px; box-shadow: 0 -8px 28px rgba(20,24,40,.22); max-height: 80dvh; overflow: auto; }
+.m-sheet-grip { width: 40px; height: 4px; border-radius: 99px; background: var(--border-strong); margin: 2px auto 8px; }
+.m-sheet > button { text-align: left; border: none; background: transparent; font-size: 16px; padding: 13px 10px !important; border-radius: 10px; }
+.m-sheet > button.on { background: var(--panel-2); color: var(--accent); font-weight: 600; }
+.m-sheet-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; padding: 10px 10px 4px; border-top: 1px solid var(--border); margin-top: 6px; }
+.m-themes { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 6px; }
+.m-themes button { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; font-size: 14px; }
+.m-themes button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+
+/* ── celular: tela de mundos e lista de contêineres ── */
+@media (max-width: 768px) {
+  .worlds-page { padding: 1.1rem 0.9rem !important; }
+  .worlds-head h1 { font-size: 1.6rem; }
+  .worlds-user { max-width: 34vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  .worlds-new { flex-wrap: wrap; }
+  .worlds-new input { flex: 1 1 100%; }
+  .worlds-new button { flex: 1 1 auto; padding: 0.7rem 0.85rem; }
+}
+@media (hover: none) {
+  .ct-row { min-height: 40px !important; }
+  .ct-title { font-size: 15px !important; padding: 8px 0; }
+  .ct-del { padding: 8px 10px !important; }
+  .ct-del svg { width: 17px; height: 17px; }
+  .ct-grip { display: none; }
+}
+
+/* ── fichas (lista do Universo) ── */
+.ev-type-m { display: none; }
+@media (max-width: 768px) {
+  .ev-page { padding: 0.9rem !important; }
+  .ev-new { flex-wrap: wrap; }
+  .ev-new select { width: auto !important; flex: 1 1 100%; }
+  .ev-new input { flex: 1 1 auto; min-width: 0; }
+  .ev-type { display: none; }
+  .ev-title { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+  .ev-type-m { display: block; font-size: 12px; font-weight: 500; }
 }
 
 /* ══ áreas do mundo: Universo | Manuscrito ═══════════════════════════════ */
