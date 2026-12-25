@@ -40,8 +40,8 @@ export function EntriesView({ projectId }: { projectId: string }) {
   }
 
   return (
-    <div style={{ padding: "1.5rem", overflow: "auto", height: "100%", position: "relative" }}>
-      <form className="row" onSubmit={create}>
+    <div className="ev-page" style={{ padding: "1.5rem", overflow: "auto", height: "100%", position: "relative" }}>
+      <form className="row ev-new" onSubmit={create}>
         <select style={{ width: 200 }} value={type} onChange={(e) => setType(e.target.value as EntryType)}>
           {ENTRY_TYPES.map((t) => <option key={t} value={t}>{typeMeta(t).icon} {typeMeta(t).label}</option>)}
         </select>
@@ -65,8 +65,8 @@ export function EntriesView({ projectId }: { projectId: string }) {
             <div key={en.id} className="card row" style={{ borderLeft: `4px solid ${m.color}`, cursor: "pointer" }}
               onClick={() => setOpenId(en.id)} title="abrir / editar">
               <EntryIcon type={en.type} size={22} color={m.color} />
-              <span style={{ width: 140, fontSize: 12, fontWeight: 500, color: m.color }}>{m.label}</span>
-              <strong className="grow" style={{ fontWeight: 500 }}>{en.title}</strong>
+              <span className="ev-type" style={{ width: 140, fontSize: 12, fontWeight: 500, color: m.color }}>{m.label}</span>
+              <strong className="grow ev-title" style={{ fontWeight: 500 }}>{en.title}<small className="ev-type-m" style={{ color: m.color }}>{m.label}</small></strong>
               <span style={{ fontSize: 12, padding: "1px 8px", borderRadius: 999, background: m.tint, color: m.ink }}>{STATUS_LABEL[en.status] ?? en.status}</span>
               <button onClick={(e) => { e.stopPropagation(); void remove(en); }} title="excluir ficha"
                 style={{ padding: "3px 6px", border: "none", background: "transparent", color: "var(--muted)" }}>
