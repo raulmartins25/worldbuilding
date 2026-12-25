@@ -75,7 +75,7 @@ export function RoteiroView({ projectId }: { projectId: string }) {
           <h2>Roteiro</h2>
           <p className="muted">A estrutura em camadas, cada uma aprovada por você antes da próxima. O roteiro das cenas é o que o Escritor segue ao escrever.</p>
         </div>
-        <Link className="nc-btn-link" to={`/worlds/${projectId}/criacao`}><IconMessageCircle size={15} /> Voltar para a conversa</Link>
+        <Link className="nc-btn-link" to={`/worlds/${projectId}/criacao`}><IconMessageCircle size={15} /> <span className="hide-mobile">Voltar para a conversa</span><span className="only-mobile">Conversa</span></Link>
       </header>
       <nav className="rt-tabs">
         {([["arco", "Arco"], ["capitulos", `Capítulos e cenas${o.chapters.length ? ` (${o.chapters.length})` : ""}`], ["continuidade", "Continuidade"],
