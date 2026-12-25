@@ -117,6 +117,7 @@ function conductorNow(ctx: ConductorCtx) {
     ctx.outline ? `### Estrutura até agora (tela Roteiro)\n${ctx.outline}` : "",
     `### Modo atual: ${ctx.mode === "proposta" ? "PROPOSTA PRONTA" : "ENTREVISTA"}`,
     ctx.kickoff ? "### Agora\nA fase atual acabou de começar. Abra a fase em 1 ou 2 frases (o que vamos decidir e por quê) e faça a primeira pergunta." : "",
+    "### Lembrete do formato\nResponda só com o objeto JSON descrito em \"Formato da resposta\", com \"fala\" sempre preenchida (o que você diz ao escritor). Nada de texto fora do JSON.",
   ].filter(Boolean).join("\n\n");
 }
 
