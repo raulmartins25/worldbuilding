@@ -173,6 +173,21 @@ async function bibleSnapshot(s: StudioRow, items: BibleItem[]) {
   return { snapshot: fresh.text, delta: "" };
 }
 
+/** Lê a resposta do Condutor. Se ele escreveu a fala como texto fora do JSON, aproveita esse texto como fala. */
+function readTurn<T extends { fala?: string }>(raw: string): T {
+  const out = parseJson<T>(raw);
+  if (!String(out.fala ?? "").trim()) {
+    const t = raw.replace(/```(?:json)?/gi, "");
+    const a = t.indexOf("{"), b = t.lastIndexOf("}");
+    const prose = (a >= 0 && b > a ? `${t.slice(0, a)} ${t.slice(b + 1)}` : "").trim();
+    if (prose.length > 2) out.fala = prose;
+  }
+  return out;
+}
+function turnIsEmpty(o: { fala?: string; registros?: unknown[]; pergunta?: { texto?: string }; ferramenta?: { nome?: string }; fase?: { concluida?: boolean } }) {
+  return !String(o.fala ?? "").trim() && !(o.registros?.length) && !o.pergunta?.texto && !o.ferramenta?.nome && !o.fase?.concluida;
+}
+
 async function historyFor(s: StudioRow) {
   // tudo desde o último resumo (no máximo SUMMARIZE_AFTER + folga): a conversa só cresce no fim, o que mantém o cache válido
   const rows = (await sql`SELECT id, role, content, card, meta, created_at FROM studio_messages WHERE studio_id = ${s.id}
@@ -181,6 +196,7 @@ async function historyFor(s: StudioRow) {
   for (const m of rows.reverse()) {
     const role = m.role === "assistant" ? "assistant" : "user";
     const content = m.role === "assistant" ? assistantAsText(m) : m.role === "note" ? `(nota do sistema: ${m.content})` : m.content;
+    if (!content.trim()) continue; // mensagem vazia: a IA recusa blocos de texto vazios
     const last = out[out.length - 1];
     if (last && last.role === role) last.content += `\n\n${content}`;
     else out.push({ role, content });
@@ -354,8 +370,19 @@ export async function studioRoutes(app: FastifyInstance) {
       const ctx = { phase, covered: phaseProgress(phase, items.map((i) => i.key)).covered, snapshot, delta, summary: s.summary, mode: s.mode, phasesDone: s.phases_done, kickoff: !!b.kickoff && !b.text, names, outline,
         structures: phase.key === "estrutura" ? STRUCTURES.map((x) => `- ${x.key}: ${x.name} — ${x.summary} (boa para: ${x.bestFor})`).join("\n") : "" };
       const history = await historyFor(s);
-      const r = await runJsonAgent(cfg, conductorMessages(cfg, ctx, history), { projectId: pid, userId: req.user.sub, action: "studio_turn", maxTokens: 6000 });
-      const out = parseJson<{ fala?: string; registros?: Rec[]; pergunta?: any; ferramenta?: any; fase?: { concluida?: boolean; resumo?: string }; modo?: string }>(r.text);
+      type TurnOut = { fala?: string; registros?: Rec[]; pergunta?: any; ferramenta?: any; fase?: { concluida?: boolean; resumo?: string }; modo?: string };
+      const msgs = conductorMessages(cfg, ctx, history);
+      let r = await runJsonAgent(cfg, msgs, { projectId: pid, userId: req.user.sub, action: "studio_turn", maxTokens: 6000 });
+      let out = readTurn<TurnOut>(r.text);
+      if (turnIsEmpty(out)) {
+        // resposta sem fala e sem nada para mostrar: pede de novo uma vez, lembrando o formato
+        console.warn(`[condutor] resposta vazia (${r.text.length} caracteres): ${r.text.slice(0, 300).replace(/\s+/g, " ")}`);
+        const again = [...msgs.slice(0, -1), { ...msgs[msgs.length - 1], content: `${msgs[msgs.length - 1].content}\n\n(Sua resposta anterior veio vazia. Responda agora com o objeto JSON completo do formato, com "fala" preenchida.)` }];
+        const r2 = await runJsonAgent(cfg, again, { projectId: pid, userId: req.user.sub, action: "studio_turn_vazia", maxTokens: 6000 });
+        r = { ...r2, costUsd: r.costUsd + r2.costUsd };
+        out = readTurn<TurnOut>(r.text);
+        if (turnIsEmpty(out)) throw httpError(422, "O Condutor respondeu vazio. Clique em Tentar de novo.");
+      }
       const [am] = await sql`INSERT INTO studio_messages (studio_id, role, content, meta) VALUES (${s.id}, 'assistant', ${String(out.fala ?? "").trim()}, ${sql.json({ model: r.model, costUsd: r.costUsd } as never)}) RETURNING id`;
       const conflicts: Conflict[] = [];
       const applied: Applied[] = [];
