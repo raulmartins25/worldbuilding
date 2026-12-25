@@ -6,7 +6,7 @@ import { sql } from "../db/raw";
 import { httpError, requireProject } from "../lib/guard";
 import { parseJson, runJsonAgent } from "../lib/jsonAgent";
 import { PHASES, PHASE_BY_KEY, PHASE_ORDER, SECTIONS, phaseProgress } from "../lib/studioCatalog";
-import { bibleDigest, conductorMessages, materializeMessages, samplesMessages, summaryMessages, type BibleItem } from "../lib/studio";
+import { bibleDelta, bibleDigest, conductorMessages, materializeMessages, samplesMessages, summaryMessages, type BibleItem } from "../lib/studio";
 import { namesMessages, nameClashes } from "../lib/names";
 import { putBlock, upsertEntries, linkEntries, type Ficha } from "../lib/worldWriter";
 import { JOB_LABEL, arcRow, arcText, chaptersText, startOutlineJob } from "../lib/outlineJobs";
@@ -18,6 +18,7 @@ import { agentConfig, runAgent } from "../lib/agentRunner";
 const LIVE = ["decidido", "proposta", "aberto"];
 const HISTORY = 16;          // mensagens recentes que vão inteiras para o Condutor
 const SUMMARIZE_AFTER = 28;  // acima disso, as antigas viram resumo
+const SNAP_DELTA_MAX = 10000; // mudanças acumuladas na bíblia acima disso: tira um retrato novo
 const BUSY_MIN = 4;
 const STALE_MIN = 15;
 
@@ -150,9 +151,32 @@ function assistantAsText(m: MsgRow) {
   return parts.filter(Boolean).join("\n");
 }
 
+/** Retrato da bíblia para o Condutor. Fica igual por várias respostas, para o OpenRouter cobrar só 10% por ele
+ *  (cache de contexto); o que mudou depois vai à parte, no fim do pedido. Um retrato novo é tirado quando muda a fase,
+ *  quando as mudanças acumuladas ficam grandes ou quando o cache já expirou (mais de 1 h sem uso). */
+async function bibleSnapshot(s: StudioRow, items: BibleItem[]) {
+  const snap = s.data?.snap as { text: string; at: string; phase: string; done: string; used: string } | undefined;
+  const done = s.phases_done.join(",");
+  const nowIso = new Date().toISOString();
+  if (snap?.text && snap.phase === s.phase && snap.done === done && Date.now() - Date.parse(snap.used) < 55 * 60000) {
+    const changed = items.filter((i) => i.updated_at && Date.parse(i.updated_at) > Date.parse(snap.at));
+    const archived = (await sql`SELECT key, title FROM bible_items WHERE project_id = ${s.project_id} AND status = 'arquivado' AND updated_at > ${snap.at} ORDER BY updated_at`) as unknown as { key: string; title: string }[];
+    const delta = bibleDelta(changed, archived);
+    if (delta.length <= SNAP_DELTA_MAX) {
+      await sql`UPDATE studios SET data = data || jsonb_build_object('snap', (data->'snap') || jsonb_build_object('used', ${nowIso}::text)) WHERE id = ${s.id}`;
+      return { snapshot: snap.text, delta };
+    }
+  }
+  const [{ at }] = await sql`SELECT coalesce(max(updated_at), now()) AS at FROM bible_items WHERE project_id = ${s.project_id}`;
+  const fresh = { text: bibleDigest(items, 90000), at: new Date(at as string).toISOString(), phase: s.phase, done, used: nowIso };
+  await sql`UPDATE studios SET data = data || jsonb_build_object('snap', ${sql.json(fresh as never)}::jsonb) WHERE id = ${s.id}`;
+  return { snapshot: fresh.text, delta: "" };
+}
+
 async function historyFor(s: StudioRow) {
+  // tudo desde o último resumo (no máximo SUMMARIZE_AFTER + folga): a conversa só cresce no fim, o que mantém o cache válido
   const rows = (await sql`SELECT id, role, content, card, meta, created_at FROM studio_messages WHERE studio_id = ${s.id}
-    ${s.summarized_until ? sql`AND created_at > ${s.summarized_until}` : sql``} ORDER BY created_at DESC LIMIT ${HISTORY}`) as unknown as MsgRow[];
+    ${s.summarized_until ? sql`AND created_at > ${s.summarized_until}` : sql``} ORDER BY created_at DESC LIMIT ${SUMMARIZE_AFTER + 12}`) as unknown as MsgRow[];
   const out: { role: "user" | "assistant"; content: string }[] = [];
   for (const m of rows.reverse()) {
     const role = m.role === "assistant" ? "assistant" : "user";
@@ -326,7 +350,8 @@ export async function studioRoutes(app: FastifyInstance) {
       const cfg = await agentConfig(pid, "conductor");
       const names = await knownNames(pid, items);
       const outline = phase.key === "estrutura" || s.phases_done.includes("elenco") ? await outlineSummary(pid) : "";
-      const ctx = { phase, covered: phaseProgress(phase, items.map((i) => i.key)).covered, digest: bibleDigest(items), summary: s.summary, mode: s.mode, phasesDone: s.phases_done, kickoff: !!b.kickoff && !b.text, names, outline,
+      const { snapshot, delta } = await bibleSnapshot(s, items);
+      const ctx = { phase, covered: phaseProgress(phase, items.map((i) => i.key)).covered, snapshot, delta, summary: s.summary, mode: s.mode, phasesDone: s.phases_done, kickoff: !!b.kickoff && !b.text, names, outline,
         structures: phase.key === "estrutura" ? STRUCTURES.map((x) => `- ${x.key}: ${x.name} — ${x.summary} (boa para: ${x.bestFor})`).join("\n") : "" };
       const history = await historyFor(s);
       const r = await runJsonAgent(cfg, conductorMessages(cfg, ctx, history), { projectId: pid, userId: req.user.sub, action: "studio_turn", maxTokens: 6000 });
