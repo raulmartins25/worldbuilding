@@ -64,7 +64,7 @@ export async function runJsonAgent(cfg: AgentConfig, msgs: AgentMsgs, meta: Agen
   // resposta cortada pelo limite não é consertada (fecharia o JSON com conteúdo faltando): pede de novo com mais espaço
   try { parseJson(first.text, { repair: !cut }); return first; } catch { console.warn(`[json] ${meta.action}: ${cut ? "resposta cortada" : "fora do formato mesmo após conserto"} (${first.text.length} caracteres)`); }
   const [sys, ...rest] = msgs;
-  const again = [{ ...sys, content: `${sys.content}\n\nIMPORTANTE: a resposta anterior ${cut ? "ficou longa demais e foi cortada" : "não veio em JSON válido"}. Seja mais conciso e devolva SOMENTE o JSON completo e válido, sem texto antes ou depois.` }, ...rest] as AgentMsgs;
+  const again = [{ role: sys.role, content: `${sys.content}\n\nIMPORTANTE: a resposta anterior ${cut ? "ficou longa demais e foi cortada" : "não veio em JSON válido"}. Seja mais conciso e devolva SOMENTE o JSON completo e válido, sem texto antes ou depois.` }, ...rest] as AgentMsgs;
   const second = await runAgent(cfg, again, { ...meta, action: `${meta.action}_retry`, maxTokens: cut ? Math.min(max * 2, 32000) : max });
   return { ...second, costUsd: (first.costUsd ?? 0) + (second.costUsd ?? 0) };
 }
