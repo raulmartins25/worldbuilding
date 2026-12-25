@@ -43,7 +43,21 @@ export async function embed(text: string): Promise<number[]> {
   return json.data[0].embedding;
 }
 
-export interface ChatMsg { role: "system" | "user" | "assistant"; content: string; }
+export type CacheTtl = "5m" | "1h";
+/** content é sempre o texto inteiro. Para cache de contexto (modelos Anthropic), marque a mensagem com cache
+ *  ou divida-a em parts, cada parte podendo marcar o fim de um trecho que se repete entre chamadas. */
+export interface ChatMsg { role: "system" | "user" | "assistant"; content: string; cache?: CacheTtl; parts?: { text: string; cache?: CacheTtl }[]; }
+
+const cacheControl = (ttl: CacheTtl) => (ttl === "1h" ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" });
+/** Mensagens no formato do OpenRouter: marcas de cache só para modelos que as usam; os demais recebem texto simples. */
+export function wireMessages(messages: ChatMsg[], model: string) {
+  const cacheable = model.startsWith("anthropic/");
+  return messages.map((m) => {
+    if (cacheable && m.parts?.length) return { role: m.role, content: m.parts.map((p) => ({ type: "text", text: p.text, ...(p.cache ? { cache_control: cacheControl(p.cache) } : {}) })) };
+    if (cacheable && m.cache) return { role: m.role, content: [{ type: "text", text: m.content, cache_control: cacheControl(m.cache) }] };
+    return { role: m.role, content: m.content };
+  });
+}
 
 export async function chat(messages: ChatMsg[], opts: { temperature?: number; json?: boolean; model?: string } = {}): Promise<string> {
   const res = await fetch(`${BASE}/chat/completions`, {
@@ -70,7 +84,7 @@ export function jsonOnly(raw: string): string {
   return t;
 }
 
-export interface ChatResult { text: string; model: string; tokensIn: number; tokensOut: number; cost: number | null; }
+export interface ChatResult { text: string; model: string; tokensIn: number; tokensOut: number; cost: number | null; cachedTokens?: number; cacheWriteTokens?: number; reasoningTokens?: number; }
 
 // chamada completa para os agentes: modelo escolhido, limite de tempo e uso/custo (US$) informados pelo OpenRouter.
 export async function chatCall(
@@ -83,7 +97,7 @@ export async function chatCall(
     signal: AbortSignal.timeout(opts.timeoutMs ?? 180_000),
     body: JSON.stringify({
       model: opts.model,
-      messages,
+      messages: wireMessages(messages, opts.model),
       temperature: opts.temperature ?? 0.7,
       ...(opts.maxTokens ? { max_tokens: opts.maxTokens } : {}),
       usage: { include: true },
@@ -93,7 +107,8 @@ export async function chatCall(
   const json = (await res.json()) as {
     model?: string;
     choices?: { message?: { content?: string | null } }[];
-    usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
+    usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number;
+      prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number }; completion_tokens_details?: { reasoning_tokens?: number } };
     error?: { message?: string };
   };
   if (json.error) throw new Error(`openai_chat_error: ${json.error.message ?? "erro"}`);
@@ -105,6 +120,9 @@ export async function chatCall(
     tokensIn: json.usage?.prompt_tokens ?? 0,
     tokensOut: json.usage?.completion_tokens ?? 0,
     cost: typeof json.usage?.cost === "number" ? json.usage.cost : null,
+    cachedTokens: json.usage?.prompt_tokens_details?.cached_tokens,
+    cacheWriteTokens: json.usage?.prompt_tokens_details?.cache_write_tokens,
+    reasoningTokens: json.usage?.completion_tokens_details?.reasoning_tokens,
   };
 }
 
