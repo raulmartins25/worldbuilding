@@ -2,6 +2,7 @@
 // em fichas e Guia de Estilo), das amostras de voz e do resumo da conversa.
 import type { AgentConfig } from "./agentRunner";
 import { JSON_ONLY } from "./jsonAgent";
+import type { CacheTtl, ChatMsg } from "./openai";
 import { PHASES, SECTIONS, DEFAULT_STYLE_RULES, type Phase } from "./studioCatalog";
 
 export interface BibleItem {
@@ -34,8 +35,20 @@ function phaseGuide(phase: Phase, covered: string[]) {
 }
 
 export interface ConductorCtx {
-  phase: Phase; covered: string[]; digest: string; summary: string; mode: string;
+  phase: Phase; covered: string[]; summary: string; mode: string;
   phasesDone: string[]; kickoff?: boolean; names: string[]; outline?: string; structures?: string;
+  /** retrato da bíblia (muda pouco: vai no trecho em cache) e o que mudou depois dele (vai no fim, sem cache) */
+  snapshot: string; delta: string;
+}
+
+/** Itens que mudaram depois do retrato da bíblia, no mesmo formato do retrato. */
+export function bibleDelta(items: BibleItem[], archived: { key: string; title: string }[]) {
+  const live = new Set(items.map((i) => i.key));
+  const lines = items.map((i) => i.status === "aberto"
+    ? `- [EM ABERTO] (${i.priority ?? 3}) ${i.title} {${i.key}}${i.body ? `: ${i.body}` : ""}${i.blocks ? ` — trava: ${i.blocks}` : ""}`
+    : `- [${STATUS_TAG[i.status] ?? i.status}] ${i.title} {${i.key}}: ${i.body.trim()}`);
+  for (const a of archived) if (!live.has(a.key)) lines.push(`- [ARQUIVADO, não vale mais] ${a.title} {${a.key}}`);
+  return lines.join("\n");
 }
 
 export function conductorSystem(cfg: AgentConfig, ctx: ConductorCtx) {
@@ -77,16 +90,11 @@ Quando usar uma ferramenta, não faça pergunta com opções na mesma resposta: 
     `## Fases
 ${order}
 Fase atual: ${ctx.phase.title}. Objetivo: ${ctx.phase.goal}
-Tópicos desta fase:
-${phaseGuide(ctx.phase, ctx.covered)}
+Os tópicos desta fase, com o que já está feito, vêm na última mensagem, em "Situação agora".
 - Siga a ordem que fizer sentido na conversa, mas não pule os obrigatórios. Se uma resposta tocar outra fase (ex.: um personagem novo durante o núcleo), grave mesmo assim, na seção certa.
 - Quando os obrigatórios estiverem feitos e o resto estiver decidido ou em aberto, feche a fase: "fase.concluida" = true e "fase.resumo" com o resumo para aprovação (tópicos curtos). Não faça outra pergunta nessa resposta.${ctx.phase.key === "voz" ? `
 - Regras de estilo padrão para propor (uma por item, op "propor", chave estilo.regra.<nome>), depois que a voz estiver escolhida:\n${DEFAULT_STYLE_RULES.map((r) => `  • ${r}`).join("\n")}` : ""}`,
-    ctx.names.length ? `## Nomes já usados (evite parecidos)\n${ctx.names.join(", ")}` : "",
     ctx.structures ? `## Estruturas narrativas disponíveis (use a chave na ferramenta)\n${ctx.structures}` : "",
-    ctx.outline ? `## Estrutura até agora (tela Roteiro)\n${ctx.outline}` : "",
-    `## Modo atual: ${ctx.mode === "proposta" ? "PROPOSTA PRONTA" : "ENTREVISTA"}`,
-    ctx.kickoff ? "## Agora\nA fase atual acabou de começar. Abra a fase em 1 ou 2 frases (o que vamos decidir e por quê) e faça a primeira pergunta." : "",
     `## Formato da resposta
 ${JSON_ONLY}
 {"fala":"o que você diz ao escritor (curto; pode comentar a resposta dele, apontar problema, mostrar um resumo)",
@@ -99,11 +107,32 @@ ${JSON_ONLY}
   ].filter(Boolean).join("\n\n");
 }
 
+/** O que muda a cada resposta: vai na última mensagem, fora do trecho em cache. */
+function conductorNow(ctx: ConductorCtx) {
+  return [
+    "## Situação agora (atualizada a cada mensagem)",
+    `Tópicos da fase "${ctx.phase.title}":\n${phaseGuide(ctx.phase, ctx.covered)}`,
+    ctx.delta ? `### Mudanças na bíblia desde o retrato (valem mais que o retrato)\n${ctx.delta}` : "",
+    ctx.names.length ? `### Nomes já usados (evite parecidos)\n${ctx.names.join(", ")}` : "",
+    ctx.outline ? `### Estrutura até agora (tela Roteiro)\n${ctx.outline}` : "",
+    `### Modo atual: ${ctx.mode === "proposta" ? "PROPOSTA PRONTA" : "ENTREVISTA"}`,
+    ctx.kickoff ? "### Agora\nA fase atual acabou de começar. Abra a fase em 1 ou 2 frases (o que vamos decidir e por quê) e faça a primeira pergunta." : "",
+  ].filter(Boolean).join("\n\n");
+}
+
+/** Mensagens do Condutor organizadas para o cache de contexto do OpenRouter:
+ *  [instruções + retrato da bíblia] (cache de 1 h) → [resumo + conversa] (cache de 5 min até a última resposta dele)
+ *  → [situação agora + mensagem do escritor] (sem cache). Só o fim muda de uma resposta para a outra. */
 export function conductorMessages(cfg: AgentConfig, ctx: ConductorCtx, history: { role: "user" | "assistant"; content: string }[]) {
-  const sys = conductorSystem(cfg, ctx);
-  const memory = `## Bíblia (memória do Guardião)\n${ctx.digest}${ctx.summary ? `\n\n## Resumo da conversa anterior\n${ctx.summary}` : ""}`;
-  const msgs: { role: "system" | "user" | "assistant"; content: string }[] = [{ role: "system", content: `${sys}\n\n${memory}` }, ...history];
-  if (!history.length || history[history.length - 1].role !== "user") msgs.push({ role: "user", content: ctx.kickoff ? "(começar a fase)" : "(continue)" });
+  const head = `${conductorSystem(cfg, ctx)}\n\n## Bíblia — retrato (memória do Guardião)\nAs mudanças feitas depois deste retrato vêm na última mensagem e valem mais que ele.\n${ctx.snapshot}`;
+  const parts: { text: string; cache?: CacheTtl }[] = [{ text: head, cache: "1h" }];
+  if (ctx.summary) parts.push({ text: `\n\n## Resumo da conversa anterior\n${ctx.summary}` });
+  const msgs: ChatMsg[] = [{ role: "system", content: parts.map((p) => p.text).join(""), parts }, ...history.map((m) => ({ ...m }))];
+  for (let i = msgs.length - 1; i > 0; i--) if (msgs[i].role === "assistant") { msgs[i].cache = "5m"; break; }
+  const now = conductorNow(ctx);
+  const last = msgs[msgs.length - 1];
+  if (msgs.length > 1 && last.role === "user") last.content = `${now}\n\n## Mensagem do escritor\n${last.content}`;
+  else msgs.push({ role: "user", content: `${now}\n\n${ctx.kickoff ? "(começar a fase)" : "(continue)"}` });
   return msgs;
 }
 
