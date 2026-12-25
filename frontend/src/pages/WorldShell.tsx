@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, Route, Routes } from "react-router-dom";
-import { IconWorld, IconSearch, IconPalette, IconLayoutSidebar, IconMenu2, IconX } from "@tabler/icons-react";
+import { IconWorld, IconSearch, IconPalette, IconLayoutSidebar, IconMenu2, IconX, IconDots, IconCheck } from "@tabler/icons-react";
 import { api } from "../lib/api";
 import type { Project } from "../lib/types";
 import { ErrorBoundary } from "../lib/ErrorBoundary";
@@ -47,7 +47,9 @@ export function WorldShell() {
   const [batchOpen, setBatchOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [lens, setLens] = useState<Lens>("quadro");
+  const [moreOpen, setMoreOpen] = useState(false);
   const mobile = useIsMobile();
+  const viewsRef = useRef<HTMLDivElement>(null);
 
   // Cmd/Ctrl+K abre a command palette (espinha por teclado)
   useEffect(() => {
@@ -69,6 +71,13 @@ export function WorldShell() {
   }, [pid]);
 
   const selectLens = (l: Lens) => { setLens(l); if (!onIndex) navigate(`/worlds/${pid}`); };
+  // no celular, o Universo abre na lista de fichas (o quadro e o grafo dependem de arrastar e ficam miúdos)
+  const goUniverse = () => navigate(mobile ? `/worlds/${pid}/entries` : `/worlds/${pid}`);
+  // mantém visível o item ativo da faixa de vistas do Universo
+  useEffect(() => {
+    const el = viewsRef.current?.querySelector<HTMLElement>(".on");
+    el?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [seg, lens, mobile]);
 
   useEffect(() => {
     if (!pid) return;
@@ -141,8 +150,28 @@ export function WorldShell() {
           </button>
         </header>
 
-        {/* barra de lentes (rolagem horizontal no mobile) */}
-        <div className="row no-scrollbar" style={{ padding: "8px 12px", borderBottom: "1px solid var(--border)", background: "var(--panel)", flexShrink: 0, gap: 6, flexWrap: mobile ? "nowrap" : "wrap" }}>
+        {mobile && (
+          <>
+            {/* celular: áreas ocupando a largura + menu "mais" (Agentes, IA, tema) */}
+            <div className="m-nav">
+              <div className="area-switch m-areas" role="tablist" aria-label="área do mundo">
+                {hasStudio && <button role="tab" aria-selected={area === "criacao"} className={area === "criacao" ? "on" : ""} onClick={() => { if (area !== "criacao") navigate(`/worlds/${pid}/criacao`); }}>Criação</button>}
+                <button role="tab" aria-selected={area === "universo" && seg !== "agentes"} className={area === "universo" && seg !== "agentes" ? "on" : ""} onClick={() => { if (area !== "universo" || seg === "agentes") goUniverse(); }}>Universo</button>
+                <button role="tab" aria-selected={area === "manuscrito"} className={area === "manuscrito" ? "on" : ""} onClick={() => { if (area !== "manuscrito") navigate(`/worlds/${pid}/manuscrito`); }}>Manuscrito</button>
+              </div>
+              <button className={`m-more${moreOpen || seg === "agentes" || seg === "ia" ? " on" : ""}`} onClick={() => setMoreOpen(true)} aria-label="mais opções"><IconDots size={18} /></button>
+            </div>
+            {area === "universo" && seg !== "agentes" && seg !== "ia" && (
+              <div className="m-views no-scrollbar" ref={viewsRef}>
+                <button className={seg === "entries" ? "on" : ""} onClick={() => navigate(`/worlds/${pid}/entries`)}>Fichas</button>
+                {LENSES.map((l) => <button key={l.key} className={onIndex && lens === l.key ? "on" : ""} onClick={() => selectLens(l.key)}>{l.label}</button>)}
+              </div>
+            )}
+          </>
+        )}
+
+        {/* barra de lentes (computador) */}
+        {!mobile && <div className="row no-scrollbar" style={{ padding: "8px 12px", borderBottom: "1px solid var(--border)", background: "var(--panel)", flexShrink: 0, gap: 6, flexWrap: "wrap" }}>
           <div className="area-switch" role="tablist" aria-label="área do mundo">
             {hasStudio && (
               <button role="tab" aria-selected={area === "criacao"} className={area === "criacao" ? "on" : ""}
@@ -189,7 +218,7 @@ export function WorldShell() {
               )}
             </div>
           )}
-        </div>
+        </div>}
 
         <div style={{ display: "grid", gridTemplateColumns: showDock ? "224px 1fr" : "1fr", gridTemplateRows: fullHeight ? "minmax(0, 1fr)" : undefined, flex: 1, minHeight: 0 }}>
           {showDock && (
@@ -216,6 +245,24 @@ export function WorldShell() {
           </main>
         </div>
       </div>
+
+      {/* menu "mais" (celular) */}
+      {mobile && moreOpen && (
+        <div className="m-sheet-back" onClick={() => setMoreOpen(false)}>
+          <div className="m-sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="mais opções">
+            <div className="m-sheet-grip" />
+            <button className={seg === "agentes" ? "on" : ""} onClick={() => { setMoreOpen(false); navigate(`/worlds/${pid}/agentes`); }}>Agentes e modelos</button>
+            <button className={seg === "ia" ? "on" : ""} onClick={() => { setMoreOpen(false); navigate(`/worlds/${pid}/ia`); }}>Perguntar à IA sobre o mundo</button>
+            <button onClick={() => { setMoreOpen(false); navigate("/worlds"); }}>Meus mundos</button>
+            <div className="m-sheet-label">Tema do mundo</div>
+            <div className="m-themes">
+              {Object.entries(THEMES).map(([k, v]) => (
+                <button key={k} className={theme === k ? "on" : ""} onClick={() => void changeTheme(k as ThemeName)}>{theme === k && <IconCheck size={14} />} {v.label}</button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* gaveta de contêineres (mobile) */}
       {mobile && drawerOpen && (
