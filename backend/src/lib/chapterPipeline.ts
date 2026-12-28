@@ -15,7 +15,20 @@ import {
 export interface Brief {
   title?: string; goal: string; words: number; povEntryId?: string | null; povTitle?: string | null;
   notes?: string; reviewers: ReviewAgent[]; outlineChapterId?: string | null;
+  /** "Reescrever com estas anotações": o rascunho anterior (por cena) e o que os revisores apontaram nele. */
+  rewrite?: { scenes: string[]; items: ReviewItem[] } | null;
 }
+
+const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+/** As anotações que tocam a cena i (pelo trecho citado) e as gerais (sem trecho, ou com trecho que não aparece em nenhuma cena). */
+export function rewriteFor(rw: NonNullable<Brief["rewrite"]>, i: number) {
+  const scenes = rw.scenes.map(fold);
+  const where = (it: ReviewItem) => { const q = it.quote ? fold(it.quote).slice(0, 120) : ""; return q.length >= 8 ? scenes.findIndex((s) => s.includes(q)) : -1; };
+  const mine = rw.items.filter((it) => where(it) === i);
+  const general = rw.items.filter((it) => where(it) === -1);
+  return { previous: rw.scenes[i] ?? "", mine, general };
+}
+const itemLine = (it: ReviewItem) => `- [${it.agentLabel}${it.severity ? `, ${it.severity}` : ""}] ${it.quote ? `"${it.quote.slice(0, 300)}" — ` : ""}${it.message}${it.suggestion ? ` (sugestão: ${it.suggestion})` : ""}`;
 export interface PlanScene {
   titulo: string; pov?: string; onde?: string; objetivo?: string; conflito?: string; virada?: string;
   batidas?: string[]; personagens?: string[]; palavras?: number;
@@ -234,6 +247,14 @@ export function writerMessages(cfg: AgentConfig, bible: Bible, brief: Brief, pla
     `## Plano do capítulo\n${planToText(plan)}`,
     c.roteiro && `## Roteiro completo desta cena (siga à risca: estado de entrada dos personagens, o que cada um sabe e não sabe, o que NÃO pode ser revelado, regras do mundo e tratamento)\n${sceneBriefText(c.roteiro)}`,
     brief.notes && `## Notas do autor\n${brief.notes}`,
+    ...(() => {
+      if (!brief.rewrite?.items?.length) return [];
+      const r = rewriteFor(brief.rewrite, i);
+      return [
+        r.previous && `## Versão anterior desta cena (REESCREVA resolvendo os problemas abaixo; mantenha o que funcionava, mude o que for preciso)\n${r.previous.slice(0, 12000)}`,
+        (r.mine.length || r.general.length) && `## O que os revisores apontaram na versão anterior — resolva TODOS os itens que tocam esta cena\n${[...r.mine, ...r.general.slice(0, 25)].map(itemLine).join("\n")}`,
+      ];
+    })(),
     before && `## Texto imediatamente anterior (continue daqui, sem repetir)\n…${before}`,
     `## Escreva agora a cena ${i + 1} de ${plan.cenas.length}: "${c.titulo}"`,
   ].filter(Boolean).join("\n\n");
