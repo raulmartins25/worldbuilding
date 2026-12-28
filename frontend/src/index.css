@@ -554,6 +554,27 @@ body { overflow-x: hidden; }
 .rv-mark.rv-alta { text-decoration-color: var(--danger); }
 .rv-mark.rv-media { text-decoration-color: var(--warn); }
 .rv-mark.rv-baixa { text-decoration-color: color-mix(in srgb, var(--accent-2) 80%, transparent); }
+/* notas do autor para a IA: fundo leve + traço, diferente do sublinhado ondulado da revisão */
+.rv-mark.rv-nota { text-decoration: none; background: color-mix(in srgb, #0e7490 10%, transparent); border-bottom: 2px solid color-mix(in srgb, #0e7490 55%, transparent); border-radius: 2px; }
+.rv-mark.rv-nota.rv-active { background: color-mix(in srgb, #0e7490 22%, transparent); }
+.nt-box { border: 1px solid color-mix(in srgb, #0e7490 30%, var(--border)); background: color-mix(in srgb, #0e7490 4%, var(--panel)); border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 8px; }
+.nt-head { display: flex; align-items: center; gap: 6px; color: #0e7490; font-size: 14px; }
+.nt-head b { color: var(--text); }
+.nt-list { display: flex; flex-direction: column; gap: 8px; }
+.nt-item { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; cursor: pointer; display: flex; flex-direction: column; gap: 5px; }
+.nt-item.active { border-color: #0e7490; box-shadow: 0 0 0 2px color-mix(in srgb, #0e7490 18%, transparent); }
+.nt-note { font-size: 14px; white-space: pre-wrap; }
+.nt-edit textarea { width: 100%; font-size: 14px; }
+.nt-status { font-size: 11.5px; color: var(--muted); }
+.nt-status.open { color: #0e7490; font-weight: 600; }
+.nt-analyze { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; }
+.ai-act-note { color: #0e7490; }
+.ai-note { flex-direction: column; align-items: stretch; gap: 8px; width: min(440px, 86vw); padding: 10px; }
+.ai-note-head { display: flex; align-items: center; gap: 6px; font-size: 13.5px; color: #0e7490; }
+.ai-note-head b { color: var(--text); }
+.ai-note-head .muted { font-size: 12px; }
+.ai-note textarea { width: 100%; font-size: 14px; resize: vertical; min-height: 64px; }
+.ai-note-btns { display: flex; align-items: center; gap: 6px; }
 .rv-mark.rv-active { background: color-mix(in srgb, var(--warn) 22%, transparent); border-radius: 2px; }
 .rv-panel { display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
 .rv-intro { margin: 0; line-height: 1.45; }
@@ -595,7 +616,7 @@ body { overflow-x: hidden; }
 .rv-sev.baixa { color: var(--accent-2); }
 .rv-cat { font-size: 11px; }
 .rv-quote { font-family: var(--font-serif); font-style: italic; color: var(--muted); font-size: 13px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.rv-msg { line-height: 1.45; }
+.rv-msg { line-height: 1.45; white-space: pre-line; }
 .rv-sug { background: color-mix(in srgb, var(--success) 7%, var(--panel)); border-radius: 7px; padding: 6px 8px; font-family: var(--font-serif); font-size: 13px; line-height: 1.45; }
 .rv-sug .muted { font-family: var(--font-sans); font-size: 11px; }
 .rv-actions { display: flex; gap: 4px; flex-wrap: wrap; }
