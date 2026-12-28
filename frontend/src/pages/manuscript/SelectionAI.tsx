@@ -8,7 +8,7 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { Fragment, Slice } from "@tiptap/pm/model";
 import {
   IconSparkles, IconX, IconCopy, IconCheck, IconRefresh, IconArrowBarToDown, IconReplace, IconChevronDown,
-  IconSend, IconAlertTriangle, IconLoader2, IconMessagePlus,
+  IconSend, IconAlertTriangle, IconLoader2, IconMessagePlus, IconQuote,
 } from "@tabler/icons-react";
 import { api, ApiError } from "../../lib/api";
 import { countWords, fmt } from "../../lib/manuscript";
@@ -194,13 +194,19 @@ export function useSelectionAI(editor: Editor | null, projectId: string, nodeId:
 }
 
 // ── menu de ações (bolha sobre a seleção e botão da barra) ──
-export function AiActions({ onRun, compact, hasSelection, onNote, startNoting, onNoteClose }: {
+export function AiActions({ onRun, compact, hasSelection, onNote, startNoting, onNoteClose, onSample }: {
   onRun: (a: AiAction, instruction?: string) => void; compact?: boolean; hasSelection: boolean;
   /** "Comentar": comentário no trecho selecionado (estilo Google Docs); analyze = já pede a resposta da IA */
   onNote?: (note: string, analyze: boolean) => Promise<boolean>;
   /** abre direto na caixa de comentário (celular) e avisa quando ela fecha */
   startNoting?: boolean; onNoteClose?: () => void;
+  /** "Guardar como trecho-modelo" (no menu Mais) */
+  onSample?: (why: string, sceneType: string) => Promise<void>;
 }) {
+  const [sampling, setSampling] = useState(false);
+  const [why, setWhy] = useState("");
+  const [sceneType, setSceneType] = useState("geral");
+  const [sampleMsg, setSampleMsg] = useState<string | null>(null);
   const [more, setMore] = useState(false);
   const [ask, setAsk] = useState("");
   const [noting, setNotingRaw] = useState(!!startNoting);
@@ -214,6 +220,29 @@ export function AiActions({ onRun, compact, hasSelection, onNote, startNoting, o
     setSaving(true);
     try { if (await onNote(t, analyze)) { setNote(""); setNoting(false); } } finally { setSaving(false); }
   };
+  if (hasSelection && sampling && onSample) {
+    const go = async () => {
+      setSaving(true); setSampleMsg(null);
+      try { await onSample(why.trim(), sceneType); setSampleMsg("Guardado. A IA de escrita passa a usar este trecho como exemplo."); setWhy(""); window.setTimeout(() => { setSampling(false); setSampleMsg(null); }, 1600); }
+      catch (e) { setSampleMsg(e instanceof Error ? e.message : String(e)); } finally { setSaving(false); }
+    };
+    return (
+      <div className={`ai-actions ai-note${compact ? " compact" : ""}`}>
+        <div className="ai-note-label"><IconQuote size={14} /> Guardar como trecho-modelo</div>
+        <select value={sceneType} onChange={(e) => setSceneType(e.target.value)} disabled={saving}>
+          {[["geral", "Geral"], ["dialogo", "Diálogo"], ["acao", "Ação"], ["introspeccao", "Introspecção"], ["ambiente", "Ambiente"], ["tensao", "Tensão"]].map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+        <textarea autoFocus rows={2} value={why} maxLength={600} disabled={saving} placeholder="O que a IA deve imitar aqui? (ex.: subtexto nas falas, ritmo curto na ação)"
+          onChange={(e) => setWhy(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setSampling(false); }} />
+        {sampleMsg && <div className="ai-note-msg">{sampleMsg}</div>}
+        <div className="ai-note-btns">
+          <button className="ai-act" disabled={saving} onMouseDown={(e) => { e.preventDefault(); setSampling(false); }}>Cancelar</button>
+          <span className="grow" />
+          <button className="ai-act primary" disabled={saving} onMouseDown={(e) => { e.preventDefault(); void go(); }}>Guardar</button>
+        </div>
+      </div>
+    );
+  }
   if (hasSelection && noting && onNote) {
     return (
       <div className={`ai-actions ai-note${compact ? " compact" : ""}`}>
@@ -266,6 +295,11 @@ export function AiActions({ onRun, compact, hasSelection, onNote, startNoting, o
               <b>{a.label}</b><span>{a.hint}</span>
             </button>
           ))}
+          {onSample && (
+            <button className="ai-more-item" onMouseDown={(e) => { e.preventDefault(); setMore(false); setSampling(true); }}>
+              <b>Guardar como trecho-modelo</b><span>exemplo da voz do livro para a IA imitar</span>
+            </button>
+          )}
           <div className="ai-ask">
             <input value={ask} placeholder="Peça outra coisa… (ex.: deixe a Zara mais irônica)" maxLength={1500}
               onChange={(e) => setAsk(e.target.value)}
