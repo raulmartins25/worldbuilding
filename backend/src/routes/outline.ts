@@ -5,7 +5,7 @@ import { z } from "zod";
 import { sql } from "../db/raw";
 import { httpError, requireProject } from "../lib/guard";
 import { STRUCTURES, STRUCTURE_BY_KEY } from "../lib/structures";
-import { normalizeBrief } from "../lib/outline";
+import { chapterFormText, normalizeBrief, normTension, normZoom } from "../lib/outline";
 import { JOB_LABEL, arcText, recordDecision, startOutlineJob, fold } from "../lib/outlineJobs";
 import { upsertEntries, linkEntries } from "../lib/worldWriter";
 import { startChapterJob } from "./chapters";
@@ -38,7 +38,7 @@ export async function outlineRoutes(app: FastifyInstance) {
     const { pid } = req.params as { pid: string };
     await requireProject(req.user.sub, pid);
     const [arc] = await sql`SELECT structure, beats, status, notes, updated_at FROM outline_arcs WHERE project_id = ${pid}`;
-    const chapters = await sql`SELECT c.id, c.number, c.title, c.pov, c.summary, c.change_end, c.beat, c.story_date, c.target_words, c.status, c.notes, c.node_id, c.job_id,
+    const chapters = await sql`SELECT c.id, c.number, c.title, c.pov, c.summary, c.change_end, c.beat, c.story_date, c.target_words, c.zoom, c.tension, c.status, c.notes, c.node_id, c.job_id,
       j.status AS job_status FROM outline_chapters c LEFT JOIN chapter_jobs j ON j.id = c.job_id WHERE c.project_id = ${pid} ORDER BY c.number`;
     const scenes = await sql`SELECT id, chapter_id, number, title, status, brief FROM outline_scenes WHERE project_id = ${pid} ORDER BY number`;
     const states = await sql`SELECT id, name, chapter_number, location, physical, emotional, power, items, knows, source FROM char_states WHERE project_id = ${pid} ORDER BY lower(name), chapter_number`;
@@ -127,10 +127,12 @@ export async function outlineRoutes(app: FastifyInstance) {
     const c = await chapterOf(pid, id);
     const b = z.object({
       title: z.string().max(200).optional(), pov: z.string().max(120).optional(), summary: z.string().max(4000).optional(), change_end: z.string().max(2000).optional(),
-      beat: z.string().max(200).optional(), story_date: z.string().max(200).optional(), target_words: z.number().int().min(300).max(12000).optional(), notes: z.string().max(4000).optional(),
+      beat: z.string().max(200).optional(), story_date: z.string().max(200).optional(), target_words: z.number().int().min(300).max(12000).nullable().optional(), notes: z.string().max(4000).optional(),
+      zoom: z.enum(["", "panoramico", "equilibrado", "close"]).optional(), tension: z.number().int().min(1).max(5).nullable().optional(),
     }).parse(req.body);
     await sql`UPDATE outline_chapters SET title = ${b.title ?? c.title}, pov = ${b.pov ?? c.pov}, summary = ${b.summary ?? c.summary}, change_end = ${b.change_end ?? c.change_end},
-      beat = ${b.beat ?? c.beat}, story_date = ${b.story_date ?? c.story_date}, target_words = ${b.target_words ?? c.target_words}, notes = ${b.notes ?? c.notes}, updated_at = now() WHERE id = ${id}`;
+      beat = ${b.beat ?? c.beat}, story_date = ${b.story_date ?? c.story_date}, target_words = ${b.target_words === undefined ? c.target_words : b.target_words}, notes = ${b.notes ?? c.notes},
+      zoom = ${b.zoom === undefined ? normZoom(c.zoom) : b.zoom}, tension = ${b.tension === undefined ? normTension(c.tension) : b.tension}, updated_at = now() WHERE id = ${id}`;
     return { ok: true };
   });
 
@@ -349,7 +351,7 @@ export async function outlineRoutes(app: FastifyInstance) {
     const job = await startChapterJob(pid, req.user.sub, {
       bookId: book.id as string, afterNodeId: (prev?.node_id as string) ?? null, title: String(c.title),
       goal: `${c.summary}${c.change_end ? `\nNo fim do capítulo: ${c.change_end}` : ""}`.slice(0, 4000).padEnd(10, "."),
-      words: Math.max(300, Math.min(12000, words)), povEntryId: (pov?.id as string) ?? null, notes: c.notes ? String(c.notes).slice(0, 4000) : undefined,
+      words: Math.max(300, Math.min(12000, words)), povEntryId: (pov?.id as string) ?? null, notes: [c.notes && String(c.notes), chapterFormText({ zoom: c.zoom, tension: c.tension }) && `Forma do capítulo: ${chapterFormText({ zoom: c.zoom, tension: c.tension })}. Ajuste o ritmo, a quantidade de detalhe e a tensão da prosa a isso.`].filter(Boolean).join("\n\n").slice(0, 4000) || undefined,
       reviewers: [...DEFAULT_REVIEWERS], outlineChapterId: id,
     }, (e) => req.log.error({ err: e }, "plan_failed"));
     await sql`UPDATE outline_chapters SET job_id = ${job.id}, updated_at = now() WHERE id = ${id}`;
