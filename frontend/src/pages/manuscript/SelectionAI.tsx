@@ -8,7 +8,7 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { Fragment, Slice } from "@tiptap/pm/model";
 import {
   IconSparkles, IconX, IconCopy, IconCheck, IconRefresh, IconArrowBarToDown, IconReplace, IconChevronDown,
-  IconSend, IconAlertTriangle, IconLoader2, IconNote,
+  IconSend, IconAlertTriangle, IconLoader2, IconMessagePlus,
 } from "@tabler/icons-react";
 import { api, ApiError } from "../../lib/api";
 import { countWords, fmt } from "../../lib/manuscript";
@@ -196,7 +196,7 @@ export function useSelectionAI(editor: Editor | null, projectId: string, nodeId:
 // ── menu de ações (bolha sobre a seleção e botão da barra) ──
 export function AiActions({ onRun, compact, hasSelection, onNote }: {
   onRun: (a: AiAction, instruction?: string) => void; compact?: boolean; hasSelection: boolean;
-  /** "Nota para a IA": guarda a nota no trecho selecionado; analyze = já pede a análise */
+  /** "Comentar": comentário no trecho selecionado (estilo Google Docs); analyze = já pede a resposta da IA */
   onNote?: (note: string, analyze: boolean) => Promise<boolean>;
 }) {
   const [more, setMore] = useState(false);
@@ -214,21 +214,20 @@ export function AiActions({ onRun, compact, hasSelection, onNote }: {
   if (hasSelection && noting && onNote) {
     return (
       <div className={`ai-actions ai-note${compact ? " compact" : ""}`}>
-        <div className="ai-note-head"><IconNote size={15} /> <b>Nota para a IA</b><span className="muted">sobre o trecho selecionado</span></div>
         <textarea autoFocus value={note} rows={3} maxLength={2000} disabled={saving}
-          placeholder="O que incomoda ou o que você quer aqui? Ex.: o diálogo ficou artificial, a Selena não falaria assim."
+          placeholder="Adicione um comentário… (o que incomoda, o que você quer aqui, uma dúvida)"
           onChange={(e) => setNote(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") { e.preventDefault(); setNoting(false); }
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void saveNote(true); }
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void saveNote(false); }
           }} />
         <div className="ai-note-btns">
           <button className="ai-act" disabled={saving} onMouseDown={(e) => { e.preventDefault(); setNoting(false); }}>Cancelar</button>
           <span className="grow" />
-          <button className="ai-act" disabled={!note.trim() || saving} onMouseDown={(e) => { e.preventDefault(); void saveNote(false); }} title="Guarda a nota; analise depois junto com as outras">Salvar nota</button>
-          <button className="ai-act primary" disabled={!note.trim() || saving} onMouseDown={(e) => { e.preventDefault(); void saveNote(true); }} title="Guarda a nota e já pede a análise (Ctrl+Enter)">
-            <IconSparkles size={14} /> Analisar com IA
+          <button className="ai-act" disabled={!note.trim() || saving} onMouseDown={(e) => { e.preventDefault(); void saveNote(true); }} title="Comenta e já pede a resposta da IA">
+            <IconSparkles size={14} /> Comentar e analisar
           </button>
+          <button className="ai-act primary" disabled={!note.trim() || saving} onMouseDown={(e) => { e.preventDefault(); void saveNote(false); }} title="Comentar (Ctrl+Enter)">Comentar</button>
         </div>
       </div>
     );
@@ -253,8 +252,8 @@ export function AiActions({ onRun, compact, hasSelection, onNote }: {
         Mais <IconChevronDown size={13} />
       </button>
       {onNote && (
-        <button className="ai-act ai-act-note" onMouseDown={(e) => { e.preventDefault(); setMore(false); setNoting(true); }} title="Deixe uma nota neste trecho para a IA analisar e propor soluções">
-          <IconNote size={14} /> Nota para a IA
+        <button className="ai-act ai-act-note" onMouseDown={(e) => { e.preventDefault(); setMore(false); setNoting(true); }} title="Comentar este trecho (a IA pode analisar e propor soluções)">
+          <IconMessagePlus size={14} /> Comentar
         </button>
       )}
       {more && (
