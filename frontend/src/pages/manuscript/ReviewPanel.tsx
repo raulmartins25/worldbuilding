@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   IconCheck, IconX, IconLoader2, IconAlertTriangle, IconPlayerPlay, IconChevronDown, IconChevronRight, IconWand,
-  IconRotateClockwise, IconCircleDashed, IconNote, IconSparkles, IconTrash, IconPencil,
+  IconRotateClockwise, IconCircleDashed, IconSparkles, IconMessageCircle,
 } from "@tabler/icons-react";
 import { api } from "../../lib/api";
 import { fmt } from "../../lib/manuscript";
@@ -23,61 +23,40 @@ export interface EditorApi {
 const usd = (v: number | null | undefined) => (v == null ? "?" : `US$ ${v < 0.01 && v > 0 ? v.toFixed(3).replace(".", ",") : v.toFixed(2).replace(".", ",")}`);
 const PICK_KEY = "loregrid:reviewAgents";
 
-/** Notas do autor para a IA: lista, editar/apagar e o botão "Analisar com IA". */
-function NotesBox({ notes, running, activeId, onActivate, editorApi }: {
-  notes: NotesState; running: boolean; activeId: string | null; onActivate: (id: string | null) => void;
-  editorApi: React.MutableRefObject<EditorApi | null>;
+/** Comentários do capítulo: lista curta (clicar leva ao trecho) e "Analisar todos com IA". A conversa fica na margem do texto. */
+function NotesBox({ notes, onActivate, editorApi }: {
+  notes: NotesState; onActivate: (id: string | null) => void; editorApi: React.MutableRefObject<EditorApi | null>;
 }) {
-  const [editing, setEditing] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const fresh = notes.notes.filter((n) => n.status === "open");
-  const busy = running || notes.analyzing;
+  const pending = notes.notes.filter((n) => n.status === "open" && !n.messages.some((m) => m.role === "ai"));
   const focus = (n: MNote) => { onActivate(`${NOTE_PREFIX}${n.id}`); editorApi.current?.focusComment(noteMarks([n])[0]); };
-  async function analyze(ids?: string[]) { await editorApi.current?.flush(); await notes.analyze(ids); }
+  if (!notes.notes.length) {
+    return (
+      <div className="nt-box">
+        <div className="nt-head"><IconMessageCircle size={16} /> <b>Comentários</b></div>
+        <p className="muted rv-small">Selecione um trecho no texto e clique em <b>Comentar</b>, como no Google Docs. O comentário aparece ao lado do trecho; lá você pede <b>Analisar com IA</b> e conversa com ela.</p>
+      </div>
+    );
+  }
   return (
     <div className="nt-box">
-      <div className="nt-head">
-        <IconNote size={16} /> <b>Notas para a IA</b>
-        {notes.notes.length > 0 && <span className="muted">{notes.notes.length}</span>}
+      <div className="nt-head"><IconMessageCircle size={16} /> <b>Comentários</b> <span className="muted">{notes.notes.length}</span></div>
+      <div className="nt-list">
+        {notes.notes.map((n) => {
+          const ai = n.messages.some((m) => m.role === "ai");
+          return (
+            <button key={n.id} className="nt-item" onClick={() => focus(n)}>
+              <span className="nt-note">{n.note}</span>
+              <span className="nt-status">{notes.busy.has(n.id) ? "IA respondendo…" : ai ? `IA respondeu · ${n.messages.length - 1} ${n.messages.length - 1 === 1 ? "resposta" : "respostas"}` : "sem resposta da IA"}</span>
+            </button>
+          );
+        })}
       </div>
-      {notes.error && <div className="rv-err small"><IconAlertTriangle size={14} /> {notes.error}</div>}
-      {notes.notes.length === 0 ? (
-        <p className="muted rv-small">Selecione um trecho no texto e escolha <b>Nota para a IA</b>: diga o que incomoda ou o que você quer ali. A IA analisa no contexto do livro e propõe soluções prontas para aplicar.</p>
-      ) : (
-        <div className="nt-list">
-          {notes.notes.map((n) => {
-            const active = activeId === `${NOTE_PREFIX}${n.id}`;
-            return (
-              <div key={n.id} data-cid={`${NOTE_PREFIX}${n.id}`} className={`nt-item${active ? " active" : ""}`} onClick={() => focus(n)}>
-                <div className="rv-quote">“{n.quote.length > 160 ? `${n.quote.slice(0, 160)}…` : n.quote}”</div>
-                {editing === n.id ? (
-                  <div className="nt-edit" onClick={(e) => e.stopPropagation()}>
-                    <textarea autoFocus rows={3} value={draft} maxLength={2000} onChange={(e) => setDraft(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === "Escape") setEditing(null); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { void notes.update(n.id, { note: draft.trim(), status: "open" }); setEditing(null); } }} />
-                    <div className="rv-actions">
-                      <button className="rv-btn primary" disabled={!draft.trim()} onClick={() => { void notes.update(n.id, { note: draft.trim(), status: "open" }); setEditing(null); }}>Salvar</button>
-                      <button className="rv-btn" onClick={() => setEditing(null)}>Cancelar</button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="nt-note">{n.note}</div>
-                )}
-                <div className="rv-actions" onClick={(e) => e.stopPropagation()}>
-                  <span className={`nt-status ${n.status}`}>{n.status === "open" ? "nova" : "analisada · veja as propostas abaixo"}</span>
-                  <span className="grow" />
-                  <button className="rv-btn" disabled={busy} onClick={() => void analyze([n.id])} title={n.status === "open" ? "Analisar só esta nota" : "Analisar de novo"}><IconSparkles size={13} /></button>
-                  <button className="rv-btn" onClick={() => { setEditing(n.id); setDraft(n.note); }} title="Editar a nota"><IconPencil size={13} /></button>
-                  <button className="rv-btn" onClick={() => void notes.remove(n.id)} title="Apagar a nota"><IconTrash size={13} /></button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+      {pending.length > 0 && (
+        <button className="primary nt-analyze" disabled={notes.analyzingAll} onClick={() => void editorApi.current?.flush().then(() => notes.analyzeAll())}>
+          {notes.analyzingAll ? <IconLoader2 size={15} className="spin" /> : <IconSparkles size={15} />}
+          {notes.analyzingAll ? "Analisando…" : `Analisar com IA os ${pending.length === 1 ? "1 comentário novo" : `${pending.length} comentários novos`}`}
+        </button>
       )}
-      <button className="primary nt-analyze" disabled={!fresh.length || busy} onClick={() => void analyze()}>
-        {busy ? <IconLoader2 size={15} className="spin" /> : <IconSparkles size={15} />}
-        {busy ? "Analisando…" : fresh.length ? `Analisar com IA (${fresh.length} ${fresh.length === 1 ? "nota" : "notas"})` : "Analisar com IA"}
-      </button>
     </div>
   );
 }
@@ -152,8 +131,7 @@ export function ReviewPanel({
     if (!c.suggestion) return;
     const ok = editorApi.current?.replaceComment(c, c.suggestion);
     if (!ok) { setNotFound(c.id); return; }
-    // proposta de uma nota: o servidor resolve a nota e tira as outras propostas dela → recarrega as duas listas
-    void review.setStatus(c.id, "applied").then(() => { if (c.noteId) { void review.reload(); void notes.reload(); } });
+    void review.setStatus(c.id, "applied");
   }
 
   const setup = (
@@ -188,7 +166,7 @@ export function ReviewPanel({
   return (
     <div className="rv-panel" ref={listRef}>
       {review.error && <div className="rv-err"><IconAlertTriangle size={15} /> {review.error}</div>}
-      <NotesBox notes={notes} running={running} activeId={activeId} onActivate={onActivate} editorApi={editorApi} />
+      <NotesBox notes={notes} onActivate={onActivate} editorApi={editorApi} />
 
       {!run && review.loaded && (
         <>
