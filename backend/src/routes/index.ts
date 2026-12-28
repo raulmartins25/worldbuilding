@@ -21,6 +21,7 @@ import { outlineRoutes } from "./outline";
 import { rulesRoutes } from "./rules";
 import { notesRoutes } from "./notes";
 import { voiceRoutes } from "./voice";
+import { worldRoutes } from "./world";
 
 export async function registerRoutes(app: FastifyInstance) {
   app.register(authRoutes, { prefix: "/auth" });
@@ -45,4 +46,5 @@ export async function registerRoutes(app: FastifyInstance) {
   app.register(rulesRoutes);
   app.register(notesRoutes);
   app.register(voiceRoutes);
+  app.register(worldRoutes);
 }
