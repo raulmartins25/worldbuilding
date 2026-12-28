@@ -486,7 +486,13 @@ function ReadyView({ job, busy, onAct, onApproved, onDiscard }: {
         })}>
           <IconCheck size={15} /> Aprovar {tab === "final" ? "esta versão" : "o rascunho"} e colocar no livro
         </button>
-        <button disabled={busy} onClick={() => onAct(() => api.post(`/chapter-jobs/${job.id}/write`, {}))} title="Escreve tudo de novo com o mesmo plano (gasta de novo)"><IconRefresh size={15} /> Escrever de novo</button>
+        {job.review.length > 0 && job.draft && (
+          <button disabled={busy} onClick={() => onAct(() => api.post(`/chapter-jobs/${job.id}/write`, { comAnotacoes: true }))}
+            title={`O Escritor reescreve cada cena a partir da versão anterior, resolvendo as ${job.review.length} anotações dos revisores. Depois os revisores e o Editor-chefe passam de novo (gasta de novo).`}>
+            <IconPencil size={15} /> Reescrever com estas anotações
+          </button>
+        )}
+        <button disabled={busy} onClick={() => onAct(() => api.post(`/chapter-jobs/${job.id}/write`, {}))} title="Escreve tudo de novo do zero com o mesmo plano, sem as anotações (gasta de novo)"><IconRefresh size={15} /> Escrever de novo</button>
         <span className="grow" />
         <button className="nc-danger" disabled={busy} onClick={onDiscard}><IconTrash size={15} /> Descartar</button>
       </div>
