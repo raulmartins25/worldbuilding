@@ -21,6 +21,7 @@ export const SENSES_SPEC: Spec = {
     { k: "perigos", label: "Perigos", ph: "maré que sobe rápido no cais baixo; gangues da ponte velha" },
     { k: "detalhe", label: "Detalhe que só este lugar tem", ph: "o sino rachado que toca sozinho quando o vento vira" },
     { k: "evitar", label: "Ao descrever, evite", ph: "\"cheiro de maresia\", \"movimentado e caótico\"" },
+    { k: "vocabulario", label: "Fala local", ph: "saudação \"maré boa\"; chamam estrangeiro de \"seco\"; medem distância em \"remadas\"; xingam com \"lodo\"", rows: 2, sec: "Como se fala aqui" },
   ],
 };
 
