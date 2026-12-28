@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { IconRobot, IconRestore, IconChevronDown, IconChevronRight, IconCheck } from "@tabler/icons-react";
 import { api } from "../lib/api";
 import { RulesCard } from "./RulesCard";
+import { BannedCard, SamplesCard } from "./StyleCards";
 
 interface ModelInfo { id: string; label: string; vendor: string; price: [number, number]; note?: string; }
 interface Agent {
@@ -190,6 +191,8 @@ export function AgentsView({ projectId }: { projectId: string }) {
         )}
 
         <RulesCard projectId={projectId} />
+        <BannedCard projectId={projectId} />
+        <SamplesCard projectId={projectId} />
 
         {!agents && !err && <p className="muted">Carregando…</p>}
         {agents && GROUPS.map((g) => (
