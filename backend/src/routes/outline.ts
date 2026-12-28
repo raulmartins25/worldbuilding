@@ -1,5 +1,6 @@
 // Estrutura e roteiro: arco → capítulos → cenas (cada camada aprovada pelo autor), estado dos personagens,
 // segredos, promessas, sugestões do Diretor de elenco e o atalho para escrever um capítulo roteirizado.
+import { noOpenHandoff } from "../lib/handoff";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { sql } from "../db/raw";
@@ -45,7 +46,7 @@ export async function outlineRoutes(app: FastifyInstance) {
     const states = await sql`SELECT id, name, chapter_number, location, physical, emotional, power, items, knows, source FROM char_states WHERE project_id = ${pid} ORDER BY lower(name), chapter_number`;
     const secrets = await sql`SELECT id, title, truth, known_by, reader_learns, status FROM story_secrets WHERE project_id = ${pid} ORDER BY coalesce(reader_learns, 999), title`;
     const promises = await sql`SELECT id, title, kind, planted_chapter, payoff_chapter, status, notes FROM story_promises WHERE project_id = ${pid} ORDER BY coalesce(planted_chapter, 999), title`;
-    await sql`UPDATE outline_jobs SET status = 'failed', error = 'interrompido', updated_at = now() WHERE project_id = ${pid} AND status = 'running' AND created_at < now() - interval '20 minutes'`;
+    await sql`UPDATE outline_jobs SET status = 'failed', error = 'interrompido', updated_at = now() WHERE project_id = ${pid} AND status = 'running' AND created_at < now() - interval '20 minutes' AND ${noOpenHandoff(pid)}`;
     const jobs = await sql`SELECT id, kind, status, input, result, cost_usd::float AS cost, error, created_at FROM outline_jobs WHERE project_id = ${pid} ORDER BY created_at DESC LIMIT 12`;
     return {
       arc: arc ?? null,
