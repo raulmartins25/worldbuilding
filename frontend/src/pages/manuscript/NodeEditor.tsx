@@ -9,7 +9,7 @@ import Typography from "@tiptap/extension-typography";
 import {
   IconBold, IconItalic, IconUnderline, IconStrikethrough, IconH2, IconH3, IconQuote, IconList,
   IconListNumbers, IconSeparator, IconHighlight, IconArrowBackUp, IconArrowForwardUp, IconMaximize,
-  IconMinimize, IconCloudCheck, IconCloudUpload, IconAlertTriangle, IconExternalLink, IconSparkles,
+  IconMinimize, IconCloudCheck, IconCloudUpload, IconAlertTriangle, IconExternalLink, IconSparkles, IconMessagePlus,
 } from "@tabler/icons-react";
 import { api } from "../../lib/api";
 import { EntityLinks, citedEntities, entityLinksKey, type Matcher, type NameEntry } from "../../lib/entityLinks";
@@ -168,6 +168,17 @@ export function NodeEditor({
   aiMenuOpen.current = aiMenu;
   // telas de toque: sem bolha (briga com o menu nativo de seleção); usa-se o botão IA da barra
   const [touch] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(hover: none)").matches);
+  // celular: com texto selecionado aparece uma barra com "Comentar" e "IA" (o menu sobre a seleção é do sistema)
+  const [touchSel, setTouchSel] = useState(false);
+  const [commentSheet, setCommentSheet] = useState(false);
+  const [kb, setKb] = useState(0); // altura do teclado (a barra fica logo acima dele)
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!touch || !vv) return;
+    const upd = () => setKb(Math.max(0, window.innerHeight - (vv.offsetTop + vv.height)));
+    vv.addEventListener("resize", upd); vv.addEventListener("scroll", upd); upd();
+    return () => { vv.removeEventListener("resize", upd); vv.removeEventListener("scroll", upd); };
+  }, [touch]);
   const aiMenuRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!aiMenu) return;
@@ -175,7 +186,16 @@ export function NodeEditor({
     window.addEventListener("mousedown", h);
     return () => window.removeEventListener("mousedown", h);
   }, [aiMenu]);
-  const runAi = (a: Parameters<typeof ai.start>[0], instruction?: string) => { setAiMenu(false); ai.start(a, instruction); };
+  const runAi = (a: Parameters<typeof ai.start>[0], instruction?: string) => { setAiMenu(false); setCommentSheet(false); ai.start(a, instruction); };
+  useEffect(() => {
+    if (!editor || !touch) return;
+    const upd = () => {
+      const { from, to, empty } = editor.state.selection;
+      setTouchSel(!empty && editor.state.doc.textBetween(from, to, " ").trim().length > 1);
+    };
+    editor.on("selectionUpdate", upd);
+    return () => { editor.off("selectionUpdate", upd); };
+  }, [editor, touch]);
   // nota para a IA no trecho selecionado: salva o texto antes (a análise lê o texto guardado) e desfaz a seleção
   const addNote = onAddNote && editor ? async (note: string, analyze: boolean) => {
     const { from, to, empty } = editor.state.selection;
@@ -367,6 +387,19 @@ export function NodeEditor({
           </BubbleMenu>
         )}
       </div>
+
+      {editor && touch && touchSel && !commentSheet && !aiMenu && !ai.job && (
+        <div className="ms-selbar" style={{ bottom: kb + 12 }} onMouseDown={(e) => e.preventDefault()} onTouchStart={(e) => e.preventDefault()}>
+          {addNote && <button onTouchEnd={(e) => { e.preventDefault(); setCommentSheet(true); }} onClick={() => setCommentSheet(true)}><IconMessagePlus size={18} /> Comentar</button>}
+          <button onTouchEnd={(e) => { e.preventDefault(); setAiPopTop(150); setAiMenu(true); }} onClick={() => { setAiPopTop(150); setAiMenu(true); }}><IconSparkles size={17} /> IA</button>
+        </div>
+      )}
+      {editor && touch && commentSheet && addNote && (
+        <div className="ms-cmsheet" style={{ bottom: kb }}>
+          <AiActions hasSelection onRun={runAi} startNoting onNoteClose={() => setCommentSheet(false)}
+            onNote={async (t, analyze) => { const ok = await addNote(t, analyze); if (ok) setCommentSheet(false); return ok; }} />
+        </div>
+      )}
 
       {ai.job && editor && <AiPanel editor={editor} job={ai.job} onRetry={ai.retry} onClose={ai.close} />}
 
