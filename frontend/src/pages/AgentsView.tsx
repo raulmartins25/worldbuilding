@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { IconRobot, IconRestore, IconChevronDown, IconChevronRight, IconCheck } from "@tabler/icons-react";
 import { api } from "../lib/api";
 import { RulesCard } from "./RulesCard";
+import { ProviderCard } from "./ChatMode";
 import { BannedCard, SamplesCard } from "./StyleCards";
 
 interface ModelInfo { id: string; label: string; vendor: string; price: [number, number]; note?: string; }
@@ -166,6 +167,8 @@ export function AgentsView({ projectId }: { projectId: string }) {
           Os padrões já vêm escolhidos por qualidade; troque quando quiser. Os agentes entram em operação conforme as próximas fases ficam prontas.</p>
         {usage && <p className="agents-spend">Gasto com os agentes neste mundo nos últimos 30 dias: <b>{usd(usage.totalUsd)}</b></p>}
         {err && <div className="agents-err">{err}</div>}
+
+        <ProviderCard projectId={projectId} />
 
         <section className="agents-guide">
           <h3>Guia de Estilo do mundo</h3>
