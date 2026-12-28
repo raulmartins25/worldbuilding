@@ -22,6 +22,7 @@ export interface ReviewRun {
 }
 
 export const AGENT_META: Record<string, { label: string; color: string }> = {
+  vocabulary: { label: "Vocabulário do mundo", color: "#0f766e" },
   continuity: { label: "Continuidade", color: "#c0392b" },
   world_rules: { label: "Regras do mundo", color: "#8e44ad" },
   dialogue: { label: "Diálogo", color: "#d35400" },
