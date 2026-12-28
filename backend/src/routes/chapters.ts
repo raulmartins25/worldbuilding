@@ -1,4 +1,5 @@
 // Próximo capítulo: trabalhos (briefing → plano → escrita/revisão/edição → aprovação → Arquivista).
+import { noOpenHandoffCol } from "../lib/handoff";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { sql } from "../db/raw";
@@ -29,9 +30,9 @@ async function expireStale(where: { id?: string; projectId?: string }) {
     UPDATE chapter_jobs SET status = 'failed', step = null, error = 'interrompido (o servidor reiniciou no meio do trabalho)',
       progress = (SELECT coalesce(jsonb_agg(CASE WHEN e->>'status' = 'running' THEN e || '{"status":"failed"}'::jsonb ELSE e END ORDER BY ord), '[]'::jsonb)
                   FROM jsonb_array_elements(progress) WITH ORDINALITY AS t(e, ord))
-    WHERE ${cond} AND status IN ('planning', 'writing') AND updated_at < now() - make_interval(mins => ${STALE_MIN})`;
+    WHERE ${cond} AND status IN ('planning', 'writing') AND updated_at < now() - make_interval(mins => ${STALE_MIN}) AND ${noOpenHandoffCol("chapter_jobs.project_id")}`;
   await sql`UPDATE chapter_jobs SET archive = archive || '{"status":"failed","error":"interrompido"}'::jsonb
-    WHERE ${cond} AND archive->>'status' = 'running' AND updated_at < now() - make_interval(mins => ${STALE_MIN})`;
+    WHERE ${cond} AND archive->>'status' = 'running' AND updated_at < now() - make_interval(mins => ${STALE_MIN}) AND ${noOpenHandoffCol("chapter_jobs.project_id")}`;
 }
 
 const PLAN_STEPS = [{ key: "summarizer", label: "Memória da história", status: "pending" }, { key: "planner", label: "Planejador", status: "pending" }];
