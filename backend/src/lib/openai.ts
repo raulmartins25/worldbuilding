@@ -1,6 +1,7 @@
 // Cliente de IA mínimo via fetch (sem SDK), usando o OpenRouter (API compatível com OpenAI).
 // Chave: OPENROUTER_API_KEY (ou OPEN_ROUTER_KEY / OPENAI_API_KEY, aceitas como alternativa).
 // Modelos e URL base podem ser trocados por env sem mexer no código.
+import { providerFor, viaChat } from "./handoff";
 const EMBED_MODEL = process.env.OPENAI_EMBED_MODEL ?? "openai/text-embedding-3-small";
 const CHAT_MODEL = process.env.OPENAI_CHAT_MODEL ?? "anthropic/claude-sonnet-5.5";
 // modelo barato e rápido para sugestões curtas (opções do assistente de criação, ligações sugeridas)
@@ -59,7 +60,14 @@ export function wireMessages(messages: ChatMsg[], model: string) {
   });
 }
 
-export async function chat(messages: ChatMsg[], opts: { temperature?: number; json?: boolean; model?: string } = {}): Promise<string> {
+/** Para as chamadas antigas (aba Universo): de que projeto é o pedido, para o modo "Claude (chat)". */
+export interface ChatMeta { projectId?: string; userId?: string; action?: string }
+
+export async function chat(messages: ChatMsg[], opts: { temperature?: number; json?: boolean; model?: string } = {}, meta?: ChatMeta): Promise<string> {
+  if (meta?.projectId && (await providerFor(meta.projectId)) === "claude_chat") {
+    const text = await viaChat({ projectId: meta.projectId, userId: meta.userId, agentKey: "", action: meta.action ?? "universo" }, messages, { json: opts.json });
+    return opts.json ? jsonOnly(text) : text;
+  }
   const res = await fetch(`${BASE}/chat/completions`, {
     method: "POST",
     headers: headers(),
@@ -131,7 +139,13 @@ export async function chatStream(
   messages: ChatMsg[],
   opts: { temperature?: number },
   onDelta: (text: string) => void,
+  meta?: ChatMeta,
 ): Promise<string> {
+  if (meta?.projectId && (await providerFor(meta.projectId)) === "claude_chat") {
+    const text = await viaChat({ projectId: meta.projectId, userId: meta.userId, agentKey: "", action: meta.action ?? "universo" }, messages);
+    onDelta(text);
+    return text;
+  }
   const res = await fetch(`${BASE}/chat/completions`, {
     method: "POST",
     headers: headers(),
