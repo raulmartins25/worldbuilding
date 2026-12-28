@@ -160,3 +160,31 @@
   .rt-beat-e textarea:nth-of-type(n+2) { grid-column: 2; }
   .rt-shift { display: none; }
 }
+
+/* Entrega 4: continuidade cena a cena */
+.rt-out-e { display: grid; grid-template-columns: 130px repeat(5, minmax(90px, 1fr)) 30px; gap: 4px; }
+.rt-obj-e { display: grid; grid-template-columns: 1fr 1fr 1.4fr 30px; gap: 4px; }
+.rt-out-e input, .rt-obj-e input { font-size: 12px; padding: 4px 6px; }
+.rt-cissue { background: color-mix(in srgb, #ef4444 12%, var(--panel)); color: #b91c1c; display: inline-flex; align-items: center; gap: 3px; }
+.rt-cissues { display: flex; flex-direction: column; gap: 4px; }
+.rt-ci { text-align: left; font-size: 12.5px; line-height: 1.45; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); border-left-width: 3px; font-weight: 400; }
+.rt-ci.g-alta { border-left-color: #ef4444; } .rt-ci.g-media { border-left-color: #f59e0b; } .rt-ci.g-baixa { border-left-color: #94a3b8; }
+button.rt-ci { cursor: pointer; } button.rt-ci:hover { background: var(--panel-2); }
+.rt-cont { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); border-radius: 12px; padding: 12px; background: var(--panel); margin-bottom: 14px; }
+.rt-h3 { margin: 0; font-size: 15px; }
+.rt-ok { color: color-mix(in srgb, var(--success) 80%, var(--text)); display: flex; align-items: center; gap: 5px; margin: 0; }
+.rt-line { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+.rt-line li { position: relative; font-size: 13px; display: flex; flex-direction: column; gap: 2px; }
+.rt-line li::before { content: ""; position: absolute; left: -20px; top: 5px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); border: 2px solid var(--panel); }
+.rt-line li.bad::before { background: #ef4444; }
+.rt-line-h { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.rt-line-io { line-height: 1.45; }
+.rt-io { display: inline-block; min-width: 40px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; color: var(--muted); }
+.rt-io.out { color: var(--accent); }
+@media (max-width: 760px) {
+  .rt-out-e { grid-template-columns: 1fr 1fr; }
+  .rt-obj-e { grid-template-columns: 1fr 1fr; }
+}
+.rt-inl { display: inline-flex !important; flex-direction: row !important; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; }
+.rt-inl select { width: auto; max-width: 240px; }
+.rt-inl input[type="checkbox"] { width: auto; margin: 0; }
