@@ -1,0 +1,25 @@
+/* Modo "Claude (chat)" */
+.cm-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cm-opts button { display: flex; gap: 10px; align-items: flex-start; text-align: left; padding: 10px 12px; border-radius: 10px; border: 1.5px solid var(--border); background: var(--panel); }
+.cm-opts button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+.cm-opts button span { display: flex; flex-direction: column; gap: 2px; }
+.cm-opts small { color: var(--muted); font-size: 12px; line-height: 1.4; font-weight: 400; }
+.cm-how { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; font-size: 13px; line-height: 1.5; }
+.cm-how p { margin: 0; }
+.cm-how > button { align-self: flex-start; display: inline-flex; gap: 5px; align-items: center; }
+.cm-prompt { white-space: pre-wrap; font-size: 12.5px; background: var(--panel-2); border-radius: 8px; padding: 10px; margin: 0; font-family: inherit; }
+.cm-small { font-size: 12px; }
+.cm-banner { position: fixed; left: 50%; transform: translateX(-50%); bottom: 16px; z-index: 900; width: min(720px, calc(100vw - 24px));
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: #4c1d95; color: #fff; box-shadow: 0 10px 30px rgba(0,0,0,.25); font-size: 13px; }
+.cm-banner-txt { flex: 1; min-width: 0; line-height: 1.4; }
+.cm-dim { opacity: .8; font-size: 12px; }
+.cm-banner button { color: #fff; background: rgba(255,255,255,.14); border: none; }
+.cm-b { display: inline-flex; align-items: center; gap: 4px; padding: 6px 9px; border-radius: 8px; font-size: 12.5px; white-space: nowrap; }
+.cm-x { padding: 5px; border-radius: 6px; }
+.cm-pill { position: fixed; right: 14px; bottom: 16px; z-index: 900; display: inline-flex; gap: 5px; align-items: center; padding: 8px 12px; border-radius: 99px; background: #4c1d95; color: #fff; border: none; box-shadow: 0 6px 20px rgba(0,0,0,.2); }
+@media (max-width: 760px) {
+  .cm-opts { grid-template-columns: 1fr; }
+  .cm-banner { bottom: calc(68px + env(safe-area-inset-bottom)); flex-wrap: wrap; }
+  .cm-banner-txt { flex-basis: calc(100% - 60px); }
+  .cm-pill { bottom: calc(72px + env(safe-area-inset-bottom)); }
+}
