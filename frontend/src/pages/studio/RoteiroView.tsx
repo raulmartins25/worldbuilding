@@ -19,6 +19,11 @@ interface Present { nome: string; fisico?: string; emocional?: string; sabe?: st
 type Brief = Record<string, unknown> & { presentes?: Present[] };
 interface Scene { id: string; number: number; title: string; status: string; brief: Brief; }
 interface Batida { acao: string; subtexto?: string; sentidos?: string; }
+interface Saida { nome: string; onde?: string; fisico?: string; emocional?: string; itens?: string; sabe?: string; }
+interface Objeto { objeto: string; com?: string; onde?: string; }
+interface CStep { sceneId: string; cap: number; cena: number; titulo: string; local: string; written: boolean; chars: { nome: string; entra?: Present; sai?: Saida }[]; objetos: Objeto[]; }
+interface CIssue { gravidade: "alta" | "media" | "baixa"; tipo: string; texto: string; cap: number; cena: number; sceneId: string; nome?: string; }
+interface Continuity { steps: CStep[]; issues: CIssue[]; filled: number; total: number; }
 interface Chapter {
   id: string; number: number; title: string; pov: string; summary: string; change_end: string; beat: string; story_date: string; target_words: number | null;
   zoom: string; tension: number | null;
@@ -30,7 +35,7 @@ interface Promise_ { id: string; title: string; kind: string; planted_chapter: n
 interface Job { id: string; kind: string; status: string; input: Record<string, unknown>; result: any; cost: number; error: string | null; created_at: string; }
 interface Outline {
   arc: { structure: string | null; beats: ArcBeat[]; status: string; notes: string } | null; chapters: Chapter[]; states: State[]; secrets: Secret[]; promises: Promise_[];
-  jobs: Job[]; jobLabels: Record<string, string>; structures: Structure[];
+  jobs: Job[]; jobLabels: Record<string, string>; structures: Structure[]; continuity?: Continuity;
 }
 type Tab = "arco" | "capitulos" | "continuidade" | "segredos" | "elenco" | "mudancas";
 
@@ -195,7 +200,10 @@ const GROUPS: [string, string[]][] = [
 ];
 const P_FIELDS: [keyof Present, string][] = [["fisico", "corpo"], ["emocional", "emoção"], ["quer", "quer"], ["esconde", "esconde"], ["sabe", "sabe"], ["nao_sabe", "não sabe"], ["itens", "itens"]];
 
-function SceneCard({ s, base, onAct, locked }: { s: Scene; base: string; onAct: (f: () => Promise<unknown>) => void; locked: boolean }) {
+const X_FIELDS: [keyof Saida, string][] = [["onde", "onde"], ["fisico", "corpo"], ["emocional", "emoção"], ["itens", "com ele/ela"], ["sabe", "agora sabe"]];
+const ISSUE_T: Record<string, string> = { ferimento: "Ferimento", objeto: "Objeto", saber: "O que sabe", lugar: "Lugar" };
+
+function SceneCard({ s, base, onAct, locked, issues = [] }: { s: Scene; base: string; onAct: (f: () => Promise<unknown>) => void; locked: boolean; issues?: CIssue[] }) {
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState(false);
   const [b, setB] = useState<Brief>(s.brief);
@@ -208,6 +216,10 @@ function SceneCard({ s, base, onAct, locked }: { s: Scene; base: string; onAct: 
   const pres = (b.presentes ?? []) as Present[];
   const adj = (b.ajustes as string[] | undefined)?.length;
   const bts = beats(b.batidas);
+  const outs = (b.estados_saida ?? []) as Saida[];
+  const objs = (b.objetos ?? []) as Objeto[];
+  const setOut = (i: number, patch: Partial<Saida>) => setB({ ...b, estados_saida: outs.map((x, k) => (k === i ? { ...x, ...patch } : x)) });
+  const setObj = (i: number, patch: Partial<Objeto>) => setB({ ...b, objetos: objs.map((x, k) => (k === i ? { ...x, ...patch } : x)) });
   const setBeat = (i: number, patch: Partial<Batida>) => setB({ ...b, batidas: bts.map((x, k) => (k === i ? { ...x, ...patch } : x)) });
   const desf = DESFECHO[String(b.desfecho ?? "")];
   const shift = b.valor || b.valor_inicio || b.valor_fim ? `${b.valor || "valor"}: ${b.valor_inicio || "?"} → ${b.valor_fim || "?"}` : "";
@@ -226,6 +238,7 @@ function SceneCard({ s, base, onAct, locked }: { s: Scene; base: string; onAct: 
         {adj ? <span className="rt-badge s-adj">ajustes</span> : null}
         {desf && <span className={`rt-badge rt-desf d-${String(b.desfecho)}`} title={desf[1]}>{desf[0]}</span>}
         {shift && <span className="rt-shift" title="Valor que muda na cena">{shift}</span>}
+        {issues.length > 0 && <span className="rt-badge rt-cissue" title={issues.map((i) => i.texto).join("\n")}><IconAlertTriangle size={11} /> {issues.length} continuidade</span>}
         <span className="muted rt-small">{pres.map((p) => p.nome).join(", ")}</span>
       </div>
       {open && !edit && (
@@ -240,6 +253,13 @@ function SceneCard({ s, base, onAct, locked }: { s: Scene; base: string; onAct: 
             if (!shown.length) return null;
             return <div key={g} className="rt-brief-g"><h5>{g}</h5>{shown.map((k) => <div key={k} className="rt-field"><span>{label[k]}</span><div>{show(k)}</div></div>)}</div>;
           })}
+          {(outs.length > 0 || objs.length > 0) && (
+            <div className="rt-brief-g"><h5>Como cada um sai (continuidade)</h5>
+              {outs.map((x, i) => <div key={i} className="rt-pres"><b>{x.nome}</b>{X_FIELDS.filter(([k]) => x[k]).map(([k, l]) => <span key={k}><i>{l}:</i> {x[k]}</span>)}</div>)}
+              {objs.map((o, i) => <div key={`o${i}`} className="rt-pres"><b>◆ {o.objeto}</b>{o.com && <span><i>com:</i> {o.com}</span>}{o.onde && <span><i>onde:</i> {o.onde}</span>}</div>)}
+            </div>
+          )}
+          {issues.length > 0 && <div className="rt-cissues">{issues.map((i, k) => <div key={k} className={`rt-ci g-${i.gravidade}`}><b>{ISSUE_T[i.tipo] ?? i.tipo}:</b> {i.texto}</div>)}</div>}
           {!locked && <div className="rt-row"><button onClick={() => setEdit(true)}><IconPencil size={13} /> Editar o roteiro desta cena</button>
             <button onClick={() => { if (window.confirm(`Apagar a cena "${s.title}" do roteiro?`)) onAct(() => api.del(`${base}/scenes/${s.id}`)); }}><IconTrash size={13} /></button></div>}
         </div>
@@ -283,8 +303,34 @@ function SceneCard({ s, base, onAct, locked }: { s: Scene; base: string; onAct: 
               ) : <label key={k} className="rt-field-e"><span>{label[k]}{kind[k] === "list" ? " (um por linha)" : ""}</span><textarea rows={kind[k] === "list" ? 3 : 2} value={val(k)} onChange={(e) => set(k, e.target.value)} /></label>)}
             </div>
           ))}
+          <div className="rt-brief-g"><h5>Como cada um sai (continuidade)</h5>
+            <p className="muted rt-small">A próxima cena em que cada um aparece deve começar daqui. A aba Continuidade aponta quando não começa.</p>
+            {outs.map((x, i) => (
+              <div key={i} className="rt-out-e">
+                <input value={x.nome} placeholder="nome" onChange={(e) => setOut(i, { nome: e.target.value })} />
+                {X_FIELDS.map(([k, l]) => <input key={k} placeholder={l} value={x[k] ?? ""} onChange={(e) => setOut(i, { [k]: e.target.value })} />)}
+                <button onClick={() => setB({ ...b, estados_saida: outs.filter((_, j) => j !== i) })}><IconX size={12} /></button>
+              </div>
+            ))}
+            <div className="rt-row">
+              <button onClick={() => setB({ ...b, estados_saida: [...outs, { nome: "" }] })}><IconPlus size={12} /> Personagem</button>
+              {pres.some((p) => p.nome.trim() && !outs.some((x) => x.nome.trim().toLowerCase() === p.nome.trim().toLowerCase())) && (
+                <button title="Cria uma linha para cada personagem em cena, já com o que ele tinha ao entrar" onClick={() => setB({ ...b, estados_saida: [...outs, ...pres.filter((p) => p.nome.trim() && !outs.some((x) => x.nome.trim().toLowerCase() === p.nome.trim().toLowerCase())).map((p) => ({ nome: p.nome, fisico: p.fisico ?? "", emocional: p.emocional ?? "", itens: p.itens ?? "" }))] })}>Puxar quem está em cena</button>
+              )}
+            </div>
+            <div className="rt-small" style={{ fontWeight: 600, marginTop: 6 }}>Objetos importantes</div>
+            {objs.map((o, i) => (
+              <div key={i} className="rt-obj-e">
+                <input value={o.objeto} placeholder="objeto" onChange={(e) => setObj(i, { objeto: e.target.value })} />
+                <input value={o.com ?? ""} placeholder="com quem" onChange={(e) => setObj(i, { com: e.target.value })} />
+                <input value={o.onde ?? ""} placeholder="onde" onChange={(e) => setObj(i, { onde: e.target.value })} />
+                <button onClick={() => setB({ ...b, objetos: objs.filter((_, j) => j !== i) })}><IconX size={12} /></button>
+              </div>
+            ))}
+            <button className="rt-add" onClick={() => setB({ ...b, objetos: [...objs, { objeto: "" }] })}><IconPlus size={12} /> Objeto</button>
+          </div>
           <div className="rt-row">
-            <button className="primary" onClick={() => onAct(async () => { await api.put(`${base}/scenes/${s.id}`, { title, brief: { ...b, presentes: pres.filter((p) => p.nome.trim()), batidas: bts.filter((x) => x.acao.trim()) } }); setEdit(false); })}><IconCheck size={13} /> Salvar</button>
+            <button className="primary" onClick={() => onAct(async () => { await api.put(`${base}/scenes/${s.id}`, { title, brief: { ...b, presentes: pres.filter((p) => p.nome.trim()), batidas: bts.filter((x) => x.acao.trim()), estados_saida: outs.filter((x) => x.nome.trim()), objetos: objs.filter((x) => x.objeto.trim()) } }); setEdit(false); })}><IconCheck size={13} /> Salvar</button>
             <button onClick={() => setEdit(false)}>Cancelar</button>
           </div>
         </div>
@@ -373,7 +419,7 @@ function ChapterRow({ c, o, base, busy, onAct, onJob, onWrite, projectId }: { c:
               {!written && scenesOk && <button onClick={() => onAct(() => api.post(`${base}/chapters/${c.id}/scenes/status`, { status: "proposta" }))}><IconArrowBackUp size={13} /> Reabrir o roteiro</button>}
             </div>
             {!c.scenes.length && <p className="muted rt-small">Ainda sem roteiro. O Arquiteto monta 2 a 5 cenas com tudo o que o Escritor precisa: quem está em cena e como chega, o que cada um sabe, o que não pode ser revelado, regras do mundo, tratamento e forma.</p>}
-            {c.scenes.map((s) => <SceneCard key={s.id} s={s} base={base} onAct={onAct} locked={written} />)}
+            {c.scenes.map((s) => <SceneCard key={s.id} s={s} base={base} onAct={onAct} locked={written} issues={o.continuity?.issues.filter((i) => i.sceneId === s.id)} />)}
           </div>
           <div className="rt-row rt-write">
             {written ? <Link className="nc-btn-link" to={`/worlds/${projectId}/manuscrito/${c.node_id}`}><IconBook2 size={14} /> Abrir no Manuscrito</Link>
@@ -452,11 +498,61 @@ function ChaptersTab({ o, busy, checks, onJob, onAct, base, onWrite, projectId }
 // ───────────── Continuidade ─────────────
 const S_FIELDS: [keyof State, string][] = [["location", "Onde"], ["physical", "Corpo"], ["emotional", "Emoção"], ["power", "Poder"], ["items", "Itens"], ["knows", "Sabe"]];
 const SOURCE: Record<string, string> = { roteiro: "planejado", arquivista: "do texto aprovado", autor: "você" };
+/** Continuidade cena a cena: os furos que a checagem achou e a linha de cada personagem pelo roteiro. */
+function SceneContinuity({ c }: { c: Continuity }) {
+  const names = useMemo(() => {
+    const m = new Map<string, { nome: string; n: number }>();
+    for (const st of c.steps) for (const ch of st.chars) { const k = ch.nome.trim().toLowerCase(); const v = m.get(k) ?? { nome: ch.nome, n: 0 }; v.n++; m.set(k, v); }
+    return [...m.values()].sort((a, b) => b.n - a.n);
+  }, [c.steps]);
+  const [who, setWho] = useState(names[0]?.nome ?? "");
+  const [onlyIssues, setOnlyIssues] = useState(false);
+  const [all, setAll] = useState(false);
+  const k = who.trim().toLowerCase();
+  const rows = c.steps.map((st) => ({ st, ch: st.chars.find((x) => x.nome.trim().toLowerCase() === k), iss: c.issues.filter((i) => i.sceneId === st.sceneId && (i.nome ?? "").trim().toLowerCase() === k) }))
+    .filter((r) => r.ch && (!onlyIssues || r.iss.length));
+  const short = (p?: { onde?: string; fisico?: string; emocional?: string; itens?: string; sabe?: string; nao_sabe?: string }) =>
+    p ? [p.onde, p.fisico, p.emocional, p.itens && `leva ${p.itens}`, p.sabe && `sabe ${p.sabe}`].filter(Boolean).join(" · ") : "";
+  const go = (cap: number) => { const u = new URL(window.location.href); u.searchParams.set("aba", "capitulos"); u.searchParams.set("cap", String(cap)); window.location.href = u.toString(); };
+  return (
+    <div className="rt-cont">
+      <div className="rt-row"><h3 className="grow rt-h3">Cena a cena</h3>
+        <span className="muted rt-small">{c.filled} de {c.total} entradas com estado de saída</span></div>
+      {c.issues.length === 0
+        ? <p className="rt-ok rt-small"><IconCheck size={13} /> Nenhum furo encontrado entre as cenas roteirizadas{c.filled < c.total ? " (preencha os estados de saída para a checagem ficar completa)" : ""}.</p>
+        : <div className="rt-cissues">{(all ? c.issues : c.issues.slice(0, 6)).map((i, n) => (
+            <button key={n} className={`rt-ci g-${i.gravidade}`} onClick={() => go(i.cap)} title="Abrir o capítulo"><b>Cap. {i.cap} · cena {i.cena} — {ISSUE_T[i.tipo] ?? i.tipo}:</b> {i.texto}</button>
+          ))}
+          {c.issues.length > 6 && <button className="rt-add" onClick={() => setAll(!all)}>{all ? "Mostrar menos" : `Ver todos os ${c.issues.length} furos`}</button>}</div>}
+      {names.length > 0 && (
+        <>
+          <div className="rt-row">
+            <label className="rt-inl">Seguir <select value={who} onChange={(e) => setWho(e.target.value)}>{names.map((n) => <option key={n.nome} value={n.nome}>{n.nome} ({n.n} cenas)</option>)}</select></label>
+            <label className="rt-inl"><input type="checkbox" checked={onlyIssues} onChange={(e) => setOnlyIssues(e.target.checked)} /> só cenas com furo</label>
+          </div>
+          <ol className="rt-line">
+            {rows.map(({ st, ch, iss }) => (
+              <li key={st.sceneId} className={iss.length ? "bad" : ""}>
+                <div className="rt-line-h"><b>Cap. {st.cap} · cena {st.cena}</b> <span className="muted">{st.titulo}{st.local ? ` — ${st.local}` : ""}</span>{st.written && <span className="rt-badge s-written">escrito</span>}</div>
+                <div className="rt-line-io"><span className="rt-io">entra</span> {short(ch!.entra) || <i className="muted">—</i>}</div>
+                <div className="rt-line-io"><span className="rt-io out">sai</span> {short(ch!.sai) || <i className="muted">sem estado de saída</i>}</div>
+                {iss.map((i, n) => <div key={n} className={`rt-ci g-${i.gravidade}`}>{i.texto}</div>)}
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+    </div>
+  );
+}
+
 function StatesTab({ o, onAct, base }: { o: Outline; onAct: (f: () => Promise<unknown>) => void; base: string }) {
   const byName = useMemo(() => { const m = new Map<string, State[]>(); for (const s of o.states) { const k = s.name; if (!m.has(k)) m.set(k, []); m.get(k)!.push(s); } return [...m.entries()]; }, [o.states]);
   const [form, setForm] = useState<Partial<State> | null>(null);
   return (
     <div className="rt-body">
+      {o.continuity && o.continuity.steps.length > 0 && <SceneContinuity c={o.continuity} />}
+      <h3 className="rt-h3">Fim de cada capítulo</h3>
       <p className="muted">Como cada personagem termina cada capítulo: o Arquiteto planeja ao roteirizar, o Arquivista confirma pelo texto aprovado, e você corrige. O Escritor recebe o estado de entrada de cada cena.</p>
       <div className="rt-row"><span className="grow" /><button onClick={() => setForm({ name: "", chapter_number: 0 })}><IconPlus size={13} /> Registrar estado</button></div>
       {form && <StateForm v={form} onCancel={() => setForm(null)} onSave={(v) => onAct(async () => { await api.put(`${base}/states`, v); setForm(null); })} />}
