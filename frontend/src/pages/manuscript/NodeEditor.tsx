@@ -22,6 +22,7 @@ import { AiTarget, AiActions, AiPanel, useSelectionAI } from "./SelectionAI";
 import { ReviewMarks, reviewKey, indexDoc, findQuote, posToOffset, type ReviewComment } from "../../lib/review";
 import type { EditorApi } from "./ReviewPanel";
 import { CommentsLayer } from "./Comments";
+import { BannedMarks, bannedKey, findBanned, type BannedRule } from "../../lib/banned";
 import { NOTE_PREFIX, type NotesState } from "./useNotes";
 import { useIsMobile } from "../../lib/useIsMobile";
 import { TextSelection } from "@tiptap/pm/state";
@@ -128,6 +129,7 @@ export function NodeEditor({
   const flushRef = useRef<() => Promise<void>>(async () => {});
   const citeRef = useRef<(ed: Editor) => void>(() => {});
   const commentsRef = useRef<ReviewComment[]>(reviewComments ?? []);
+  const bannedRef = useRef<BannedRule[]>([]);
   const activeRef = useRef<string | null>(activeComment ?? null);
   const marksTimer = useRef<number | null>(null);
   commentsRef.current = reviewComments ?? [];
@@ -141,6 +143,7 @@ export function NodeEditor({
       EntityLinks.configure({ getMatcher: () => matcherRef.current }),
       AiTarget,
       ReviewMarks.configure({ getComments: () => commentsRef.current, getActive: () => activeRef.current }),
+      BannedMarks.configure({ getRules: () => bannedRef.current }),
     ],
     content: "",
     onUpdate: ({ editor }) => {
@@ -186,6 +189,39 @@ export function NodeEditor({
     window.addEventListener("mousedown", h);
     return () => window.removeEventListener("mousedown", h);
   }, [aiMenu]);
+  // expressões banidas do livro: sublinhadas no texto e contadas na barra
+  const [bannedCount, setBannedCount] = useState(0);
+  useEffect(() => {
+    let live = true;
+    api.get<{ terms: BannedRule[] }>(`/projects/${projectId}/banned`).then((r) => {
+      if (!live || !editor || editor.isDestroyed) return;
+      bannedRef.current = r.terms;
+      editor.view.dispatch(editor.state.tr.setMeta(bannedKey, true));
+      setBannedCount(findBanned(editor.state.doc, r.terms).length);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [editor, projectId, node.id]);
+  useEffect(() => {
+    if (!editor) return;
+    let t: number | undefined;
+    const upd = () => { window.clearTimeout(t); t = window.setTimeout(() => { if (!editor.isDestroyed) setBannedCount(findBanned(editor.state.doc, bannedRef.current).length); }, 400); };
+    editor.on("update", upd);
+    return () => { editor.off("update", upd); window.clearTimeout(t); };
+  }, [editor]);
+  const nextBanned = () => {
+    if (!editor) return;
+    const hits = findBanned(editor.state.doc, bannedRef.current);
+    if (!hits.length) return;
+    const after = hits.find((h) => h.from > editor.state.selection.to) ?? hits[0];
+    editor.chain().focus().setTextSelection({ from: after.from, to: after.to }).scrollIntoView().run();
+  };
+  // "Guardar como trecho-modelo" (selecionar → Mais)
+  const saveSample = editor ? async (why: string, sceneType: string) => {
+    const { from, to, empty } = editor.state.selection;
+    const excerpt = empty ? "" : editor.state.doc.textBetween(from, to, "\n\n").trim();
+    if (excerpt.length < 20) throw new Error("Selecione um trecho maior (pelo menos uma frase).");
+    await api.post(`/projects/${projectId}/style-samples`, { title: title || node.title, scene_type: sceneType, excerpt, why });
+  } : undefined;
   const runAi = (a: Parameters<typeof ai.start>[0], instruction?: string) => { setAiMenu(false); setCommentSheet(false); ai.start(a, instruction); };
   useEffect(() => {
     if (!editor || !touch) return;
@@ -340,6 +376,11 @@ export function NodeEditor({
             {(Object.keys(STATUS_META) as MStatus[]).map((s) => <option key={s} value={s}>{STATUS_META[s].label}</option>)}
           </select>
           <span className="ms-words">{fmt(words)} palavras{target ? ` de ${fmt(target)}` : ""}</span>
+          {bannedCount > 0 && (
+            <button className="bn-count" onClick={nextBanned} title="Expressões banidas neste texto (página Agentes). Clique para ir à próxima.">
+              {bannedCount} {bannedCount === 1 ? "expressão banida" : "expressões banidas"}
+            </button>
+          )}
           {target > 0 && <span className="ms-progress"><span style={{ width: `${pct}%` }} /></span>}
           <span className="grow" />
           <span className={`ms-save ${save}`} title={savedAt ? `salvo às ${savedAt.toLocaleTimeString("pt-BR")}` : ""}>
@@ -361,7 +402,7 @@ export function NodeEditor({
               </button>
               {aiMenu && (
                 <div className="ai-tool-pop" style={{ "--ai-pop-top": `${aiPopTop}px` } as React.CSSProperties}>
-                  <AiActions hasSelection={!editor.state.selection.empty} onRun={runAi} onNote={addNote} />
+                  <AiActions hasSelection={!editor.state.selection.empty} onRun={runAi} onNote={addNote} onSample={saveSample} />
                 </div>
               )}
             </div>
@@ -383,7 +424,7 @@ export function NodeEditor({
               const { from, to, empty } = state.selection;
               return ed.isEditable && !empty && !aiBusy.current && !aiMenuOpen.current && state.doc.textBetween(from, to, " ").trim().length > 1;
             }}>
-            <AiActions hasSelection compact onRun={runAi} onNote={addNote} />
+            <AiActions hasSelection compact onRun={runAi} onNote={addNote} onSample={saveSample} />
           </BubbleMenu>
         )}
       </div>
