@@ -11,6 +11,7 @@ import { NodeEditor } from "./NodeEditor";
 import { SidePanel, type PanelTab } from "./SidePanel";
 import { ReviewPanel, type EditorApi } from "./ReviewPanel";
 import { useReview } from "./useReview";
+import { useNotes, noteMarks } from "./useNotes";
 import { EntryDrawer } from "../EntryDrawer";
 
 export function ManuscriptView({ projectId }: { projectId: string }) {
@@ -37,6 +38,18 @@ export function ManuscriptView({ projectId }: { projectId: string }) {
   const editorApi = useRef<EditorApi | null>(null);
   const review = useReview(current?.id ?? null);
   useEffect(() => { setActiveComment(null); }, [current?.id]);
+  const notes = useNotes(current?.id ?? null, review.reload);
+  // terminou uma análise/revisão → as notas mudam de estado (analisada/resolvida)
+  const runStatus = review.run?.status;
+  useEffect(() => { if (runStatus && runStatus !== "running") void notes.reload(); }, [runStatus]); // eslint-disable-line react-hooks/exhaustive-deps
+  const marks = useMemo(() => [...review.comments, ...noteMarks(notes.notes)], [review.comments, notes.notes]);
+  const addNote = useCallback(async (quote: string, note: string, analyze: boolean) => {
+    const n = await notes.add(quote, note);
+    if (!n) return false;
+    setPanelTab("revisao");
+    if (analyze) await notes.analyze([n.id]);
+    return true;
+  }, [notes]);
   const openComments = useMemo(() => review.comments.filter((c) => c.status === "open"), [review.comments]);
   const onCommentClick = useCallback((id: string) => {
     setActiveComment(id); setPanelTab("revisao");
@@ -126,9 +139,9 @@ export function ManuscriptView({ projectId }: { projectId: string }) {
       onSaved={onSaved} onOpenEntry={openEntry} onEntryCreated={() => void loadIndex()}
       onRestored={(n) => { setCurrent({ ...n }); onSaved(n); setRev((r) => r + 1); }}
       onClose={mobile ? () => setShowPanel(false) : undefined}
-      tab={panelTab} onTab={setPanelTab} reviewCount={openComments.length}
+      tab={panelTab} onTab={setPanelTab} reviewCount={openComments.length + notes.notes.filter((n) => n.status === "open").length}
       reviewSlot={
-        <ReviewPanel nodeId={current.id} review={review} activeId={activeComment} editorApi={editorApi}
+        <ReviewPanel nodeId={current.id} review={review} notes={notes} activeId={activeComment} editorApi={editorApi}
           onActivate={(id) => { setActiveComment(id); if (mobile && id) setShowPanel(false); }} />
       } />
   );
@@ -150,7 +163,7 @@ export function ManuscriptView({ projectId }: { projectId: string }) {
         {current ? (
           <NodeEditor key={`${current.id}:${rev}`} node={current} trail={trail} projectId={projectId} matcher={matcher} nameIndex={nameIndex}
             focus={focus} onToggleFocus={() => setFocus((f) => !f)} onSaved={onSaved} onCited={onCited} onOpenEntry={openEntry}
-            reviewComments={review.comments} activeComment={activeComment} onCommentClick={onCommentClick} apiRef={editorApi} />
+            reviewComments={marks} activeComment={activeComment} onCommentClick={onCommentClick} apiRef={editorApi} onAddNote={addNote} />
         ) : (
           <div className="ms-empty">
             <IconFileText size={40} color="var(--muted)" />
