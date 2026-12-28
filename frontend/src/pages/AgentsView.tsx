@@ -28,7 +28,7 @@ const WHERE_ACTIVE: Record<string, string> = {
   structure: REVIEW_WHERE, grammar: REVIEW_WHERE, repetition: REVIEW_WHERE,
   planner: "em uso em Próximo capítulo", writer: "em uso em Próximo capítulo", chief_editor: "em uso em Próximo capítulo",
   archivist: "em uso depois de aprovar um capítulo novo", summarizer: "completa resumos que faltam antes de planejar",
-  conductor: "em uso na Criação (mundos criados do zero)", guardian: "em uso ao aprovar cada fase da Criação", linguist: "em uso quando o Condutor sugere nomes", critic: "em uso na Sala de Revisão e no Próximo capítulo", learner: "em uso em Regras aprendidas e em Aprender com minhas edições", architect: "em uso na tela Roteiro (arco, capítulos e cenas)", casting: "em uso quando você pede sugestões de elenco",
+  conductor: "em uso na Criação (mundos criados do zero)", guardian: "em uso ao aprovar cada fase da Criação", linguist: "em uso quando o Condutor sugere nomes", critic: "em uso na Sala de Revisão e no Próximo capítulo", analyst: "em uso no Manuscrito (Nota para a IA → Analisar com IA)", learner: "em uso em Regras aprendidas e em Aprender com minhas edições", architect: "em uso na tela Roteiro (arco, capítulos e cenas)", casting: "em uso quando você pede sugestões de elenco",
 };
 
 interface Usage { agent_key: string; calls: number; failures: number; cost_usd: number; }
