@@ -3,7 +3,7 @@
 import { sql } from "../db/raw";
 import { agentConfig, authorBlock, runAgent, type AgentConfig } from "./agentRunner";
 import { citedEntries, entityBrief } from "./storyContext";
-import { normalizeBrief, sceneBriefText, type SceneBrief } from "./outline";
+import { beatLine, normalizeBrief, sceneBriefText, type SceneBrief } from "./outline";
 import { continuityFor, promisesText, secretsText } from "./outlineJobs";
 import { MODELS } from "./agents";
 import {
@@ -347,7 +347,7 @@ export async function planFromOutline(outlineChapterId: string, words: number): 
   const cenas: PlanScene[] = scenes.map((s) => {
     const b = normalizeBrief(s.brief);
     return { titulo: String(s.title || b.titulo || "Cena"), pov: b.pov || undefined, onde: b.local || undefined, objetivo: b.objetivo || undefined,
-      conflito: b.obstaculo || undefined, virada: b.virada || undefined, batidas: b.batidas ?? [], personagens: (b.presentes ?? []).map((p) => p.nome), palavras: b.palavras, roteiro: b };
+      conflito: b.obstaculo || undefined, virada: b.virada || undefined, batidas: (b.batidas ?? []).map(beatLine), personagens: (b.presentes ?? []).map((p) => p.nome), palavras: b.palavras, roteiro: b };
   });
   return normalizePlan({ titulo: String(ch.title), logline: String(ch.summary ?? ""), cenas, fios: [], gancho: cenas[cenas.length - 1]?.roteiro?.gancho ?? String(ch.change_end ?? "") }, words);
 }
