@@ -19,8 +19,11 @@ import { EntryIcon } from "../../lib/EntryIcon";
 import { TYPE_TEMPLATES } from "../../lib/templates";
 import type { EntryType } from "../../lib/types";
 import { AiTarget, AiActions, AiPanel, useSelectionAI } from "./SelectionAI";
-import { ReviewMarks, reviewKey, indexDoc, findQuote, type ReviewComment } from "../../lib/review";
+import { ReviewMarks, reviewKey, indexDoc, findQuote, posToOffset, type ReviewComment } from "../../lib/review";
 import type { EditorApi } from "./ReviewPanel";
+import { CommentsLayer } from "./Comments";
+import { NOTE_PREFIX, type NotesState } from "./useNotes";
+import { useIsMobile } from "../../lib/useIsMobile";
 import { TextSelection } from "@tiptap/pm/state";
 
 type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
@@ -85,7 +88,7 @@ function EntityCard({ e, x, y, onOpen, onEnter, onLeave }: { e: NameEntry; x: nu
 
 export function NodeEditor({
   node, trail, projectId, matcher, nameIndex, focus, onToggleFocus, onSaved, onCited, onOpenEntry,
-  reviewComments, activeComment, onCommentClick, apiRef, onAddNote,
+  reviewComments, activeComment, onCommentClick, apiRef, onAddNote, notes, onActivateNote,
 }: {
   node: MNodeFull; trail: string[]; projectId: string; matcher: Matcher; nameIndex: Map<string, NameEntry>;
   focus: boolean; onToggleFocus: () => void;
@@ -93,8 +96,23 @@ export function NodeEditor({
   reviewComments?: ReviewComment[]; activeComment?: string | null; onCommentClick?: (id: string) => void;
   apiRef?: React.MutableRefObject<EditorApi | null>;
   /** "Nota para a IA" no trecho selecionado; devolve se deu certo */
-  onAddNote?: (quote: string, note: string, analyze: boolean) => Promise<boolean>;
+  onAddNote?: (quote: string, note: string, analyze: boolean, position: number) => Promise<boolean>;
+  /** comentários (estilo Google Docs) na margem */
+  notes?: NotesState; onActivateNote?: (id: string | null) => void;
 }) {
+  const pageRef = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const mobileView = useIsMobile();
+  const [pageW, setPageW] = useState(0);
+  useEffect(() => {
+    const el = pageRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setPageW(el.clientWidth));
+    ro.observe(el); setPageW(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+  const commentMode: "margin" | "float" | "sheet" = mobileView ? "sheet" : pageW >= 1040 ? "margin" : "float";
+  const activeNote = activeComment?.startsWith(NOTE_PREFIX) ? activeComment.slice(NOTE_PREFIX.length) : null;
   const [title, setTitle] = useState(node.title);
   const [status, setStatus] = useState<MStatus>(node.status);
   const [words, setWords] = useState(node.wordCount);
@@ -163,8 +181,9 @@ export function NodeEditor({
     const { from, to, empty } = editor.state.selection;
     const quote = empty ? "" : editor.state.doc.textBetween(from, to, " ").trim();
     if (quote.length < 2) return false;
+    const offset = posToOffset(indexDoc(editor.state.doc), from);
     await flushRef.current();
-    const ok = await onAddNote(quote, note, analyze);
+    const ok = await onAddNote(quote, note, analyze, offset);
     if (ok && !editor.isDestroyed) { setAiMenu(false); editor.commands.setTextSelection(to); }
     return ok;
   } : undefined;
@@ -212,7 +231,7 @@ export function NodeEditor({
   // ações que o painel de revisão usa no editor
   useEffect(() => {
     if (!apiRef) return;
-    const locate = (c: ReviewComment) => (editor && c.quote ? findQuote(indexDoc(editor.state.doc), c.quote) : null);
+    const locate = (c: ReviewComment) => (editor && c.quote ? findQuote(indexDoc(editor.state.doc), c.quote, c.position) : null);
     apiRef.current = {
       flush: () => flushRef.current(),
       focusComment: (c) => {
@@ -274,6 +293,8 @@ export function NodeEditor({
     const mark = e.target instanceof HTMLElement ? e.target.closest<HTMLElement>(".rv-mark") : null;
     if (mark?.dataset.commentId && onCommentClick && !(e.metaKey || e.ctrlKey) && editor?.state.selection.empty) {
       onCommentClick(mark.dataset.commentId);
+    } else if (activeNote && onActivateNote && e.target instanceof HTMLElement && e.target.closest(".ms-prose")) {
+      onActivateNote(null); // clicou no texto fora do trecho comentado: fecha o comentário, como no Google Docs
     }
     const el = linkAt(e.target);
     if (!el?.dataset.entryId) return;
@@ -328,8 +349,13 @@ export function NodeEditor({
         )}
       </div>
 
-      <div className="ms-page" onMouseOver={onOver} onMouseOut={onOut} onClick={onClick}>
-        <EditorContent editor={editor} className="ms-prose" />
+      <div className="ms-page" ref={pageRef} onMouseOver={onOver} onMouseOut={onOut} onClick={onClick}>
+        <div className={`ms-sheet${commentMode === "margin" && notes?.notes.length ? " with-margin" : ""}`} ref={sheetRef}>
+          <EditorContent editor={editor} className="ms-prose" />
+          {notes && onActivateNote && (commentMode !== "margin" || notes.notes.length > 0) && (
+            <CommentsLayer editor={editor} sheetRef={sheetRef} notes={notes} activeId={activeNote} onActivate={onActivateNote} mode={commentMode} />
+          )}
+        </div>
         {editor && !touch && (
           <BubbleMenu editor={editor} pluginKey="aiBubble" updateDelay={150}
             tippyOptions={{ duration: 120, placement: "top-start", maxWidth: "none", zIndex: 60 }}
