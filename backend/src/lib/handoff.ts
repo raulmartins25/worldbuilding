@@ -26,6 +26,7 @@ const ACTION: Record<string, string> = {
   review: "revisão", draft_review: "revisão do rascunho", summary: "resumo do capítulo", archive: "arquivo de continuidade", impact: "impacto de uma mudança",
   rewrite: "reescrever o trecho", expand: "expandir o trecho", shorten: "encurtar o trecho", variants: "3 versões do trecho", fix: "corrigir o português",
   sensory: "deixar o trecho mais vívido", dialogue: "melhorar o diálogo", custom: "pedido livre sobre o trecho", continue: "continuar o texto daqui",
+  rewrite_check: "separar as anotações que dependem de uma decisão do autor", vocab_suggest: "palavras que não existem neste mundo",
   universo: "assistente do Universo", entrevista: "entrevista com o personagem",
   rules_learn: "aprender regra com a correção", rules_formulate: "formular regra", note_reply: "resposta a um comentário", notes_analyze: "análise dos comentários",
 };
