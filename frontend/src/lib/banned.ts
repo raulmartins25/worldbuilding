@@ -7,11 +7,17 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 export interface BannedRule { term: string; isRegex: boolean; hint: string; severity: "avisar" | "bloquear"; active: boolean; }
 export const bannedKey = new PluginKey<DecorationSet>("bannedMarks");
 
+/** Expressão simples: palavra inteira, aceitando o plural ("carro" pega "carros", não "carroça") — igual ao servidor. */
+function plainPattern(term: string) {
+  const esc = term.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return `(?<![\\p{L}\\p{N}])${esc}(?:s|es)?(?![\\p{L}\\p{N}])`;
+}
+
 function compile(rules: BannedRule[]) {
   const out: { re: RegExp; rule: BannedRule }[] = [];
   for (const r of rules) {
     if (!r.active) continue;
-    try { out.push({ re: new RegExp(r.isRegex ? r.term : r.term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu"), rule: r }); } catch { /* padrão inválido */ }
+    try { out.push({ re: new RegExp(r.isRegex ? r.term : plainPattern(r.term), "giu"), rule: r }); } catch { /* padrão inválido */ }
   }
   return out;
 }
