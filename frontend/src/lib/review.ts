@@ -10,6 +10,7 @@ export type CommentStatus = "open" | "applied" | "dismissed" | "resolved";
 export interface ReviewComment {
   id: string; runId: string; agent: string; severity: Severity; category: string | null;
   quote: string | null; message: string; suggestion: string | null; anchored: boolean; position: number; status: CommentStatus;
+  noteId?: string | null;
 }
 export interface ReviewAgentState {
   key: string; status: "pending" | "running" | "done" | "failed"; model?: string; count?: number;
@@ -29,6 +30,7 @@ export const AGENT_META: Record<string, { label: string; color: string }> = {
   grammar: { label: "Gramática", color: "#4b5563" },
   repetition: { label: "Repetição", color: "#a16207" },
   critic: { label: "Leitor crítico", color: "#be185d" },
+  notes: { label: "Suas notas", color: "#0e7490" },
 };
 export const SEVERITY_LABEL: Record<Severity, string> = { alta: "importante", media: "atenção", baixa: "sugestão" };
 
