@@ -5,9 +5,10 @@ import { z } from "zod";
 import { sql } from "../db/raw";
 import { httpError, requireProject } from "../lib/guard";
 import { REVIEW_AGENTS } from "../lib/review";
+import { recordDecision } from "../lib/outlineJobs";
 import { docText } from "./manuscript";
 import {
-  runPlanning, runWriting, runArchivist, estimateJob, normalizePlan, proseToDoc, countWords, type Plan, type ArchiveProposal,
+  runPlanning, runWriting, runArchivist, runRewriteCheck, estimateJob, normalizePlan, proseToDoc, countWords, type Plan, type ArchiveProposal,
 } from "../lib/chapterPipeline";
 
 const STALE_MIN = 30;
@@ -143,7 +144,22 @@ export async function chapterRoutes(app: FastifyInstance) {
     const j = await jobOf(req.user.sub, id);
     if (!j.plan) throw httpError(409, "Ainda não há plano.");
     if (!["plan_ready", "failed", "ready"].includes(j.status)) throw httpError(409, "Agora não dá para escrever.");
-    const { comAnotacoes } = z.object({ comAnotacoes: z.boolean().optional() }).parse(req.body ?? {});
+    const { comAnotacoes, decisoes } = z.object({
+      comAnotacoes: z.boolean().optional(),
+      decisoes: z.array(z.object({ pergunta: z.string().max(600), resposta: z.string().max(3000), onde: z.string().max(160).optional() })).max(20).optional(),
+    }).parse(req.body ?? {});
+    // respostas do autor às perguntas sobre o mundo: viram decisões na bíblia e notas para o Escritor
+    const answered = (decisoes ?? []).filter((d) => d.resposta.trim());
+    if (answered.length) {
+      for (const d of answered) {
+        const slug = d.pergunta.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 50) || "decisao";
+        await recordDecision(j.project_id, `mundo.decisao.${slug}`, d.pergunta.slice(0, 200), `${d.resposta.trim()}${d.onde && d.onde !== "bíblia" ? `\n(ficha: ${d.onde})` : ""}`);
+      }
+      const block = `Decisões do autor sobre o mundo (são fatos; use-os):\n${answered.map((d) => `- ${d.pergunta.trim()} → ${d.resposta.trim()}`).join("\n")}`;
+      const notes = [String(j.brief.notes ?? "").replace(/\n*Decisões do autor sobre o mundo[\s\S]*$/, "").trim(), block].filter(Boolean).join("\n\n").slice(0, 8000);
+      await sql`UPDATE chapter_jobs SET brief = brief || ${sql.json({ notes } as never)} WHERE id = ${id}`;
+    }
+    await sql`UPDATE chapter_jobs SET brief = brief || '{"rewriteCheck": null}'::jsonb WHERE id = ${id}`;
     let rewrite: { scenes: string[]; items: unknown[] } | null = null;
     if (comAnotacoes) {
       const [prev] = await sql`SELECT draft, review FROM chapter_jobs WHERE id = ${id}`;
@@ -161,6 +177,18 @@ export async function chapterRoutes(app: FastifyInstance) {
     await sql`UPDATE chapter_jobs SET status = 'writing', step = 'Começando a escrever', error = null, draft = null, final = null, editor_notes = null,
       review = '[]'::jsonb, progress = ${sql.json(steps as never)}, updated_at = now() WHERE id = ${id}`;
     void runWriting(id).catch((e) => req.log.error({ err: e }, "write_failed"));
+    return { ok: true };
+  });
+
+  // antes de reescrever com as anotações: separa as que dependem de uma decisão do autor (passo de IA em segundo plano)
+  app.post("/chapter-jobs/:id/rewrite-check", async (req) => {
+    const { id } = req.params as { id: string };
+    const j = await jobOf(req.user.sub, id);
+    if (!["ready", "failed"].includes(j.status)) throw httpError(409, "Agora não dá para reescrever.");
+    const [row] = await sql`SELECT jsonb_array_length(review) AS n, draft FROM chapter_jobs WHERE id = ${id}`;
+    if (!row?.draft || (!Number(row.n) && !((j.brief.emAberto as string[] | undefined)?.length))) throw httpError(409, "Não há anotações para reaproveitar.");
+    await sql`UPDATE chapter_jobs SET brief = brief || ${sql.json({ rewriteCheck: { status: "running" } } as never)}, updated_at = now() WHERE id = ${id}`;
+    void runRewriteCheck(id).catch((e) => req.log.error({ err: e }, "rewrite_check_failed"));
     return { ok: true };
   });
 
