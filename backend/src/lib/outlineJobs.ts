@@ -1,5 +1,6 @@
 // Tarefas em segundo plano da estrutura: o Arquiteto (arco, capítulos, cenas) e o Diretor de elenco.
 // Também monta o contexto (bíblia decidida, arco, capítulos, estado, segredos, promessas) que esses agentes recebem.
+import { noOpenHandoff } from "./handoff";
 import { worldDigest } from "./world";
 import { sql } from "../db/raw";
 import { agentConfig } from "./agentRunner";
@@ -259,7 +260,7 @@ export const JOB_LABEL: Record<string, string> = { arco: "Arco do livro", capitu
 
 export async function startOutlineJob(pid: string, userId: string, kind: string, input: JobInput) {
   if (!RUNNERS[kind]) throw Object.assign(new Error("Tarefa desconhecida."), { statusCode: 400 });
-  await sql`UPDATE outline_jobs SET status = 'failed', error = 'interrompido', updated_at = now() WHERE project_id = ${pid} AND status = 'running' AND created_at < now() - make_interval(mins => ${STALE_MIN})`;
+  await sql`UPDATE outline_jobs SET status = 'failed', error = 'interrompido', updated_at = now() WHERE project_id = ${pid} AND status = 'running' AND created_at < now() - make_interval(mins => ${STALE_MIN}) AND ${noOpenHandoff(pid)}`;
   const [busy] = await sql`SELECT id FROM outline_jobs WHERE project_id = ${pid} AND status = 'running' LIMIT 1`;
   if (busy) throw Object.assign(new Error("O Arquiteto já está trabalhando numa tarefa. Espere terminar."), { statusCode: 409 });
   const [job] = await sql`INSERT INTO outline_jobs (project_id, user_id, kind, input) VALUES (${pid}, ${userId}, ${kind}, ${sql.json(input as never)}) RETURNING id, kind, status, input, created_at`;
