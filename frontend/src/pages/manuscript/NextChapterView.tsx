@@ -10,6 +10,7 @@ import { fmt, countWords, type Book, type MNode } from "../../lib/manuscript";
 import { AGENT_META } from "../../lib/review";
 
 // ── tipos ──
+interface Decisao { anotacoes: number[]; pergunta: string; por_que: string; opcoes: string[]; onde: string; }
 interface Scene { titulo: string; pov?: string; onde?: string; objetivo?: string; conflito?: string; virada?: string; batidas?: string[]; personagens?: string[]; palavras?: number; }
 interface Plan { titulo: string; logline: string; cenas: Scene[]; fios?: string[]; gancho?: string; }
 interface Step { key: string; label: string; status: "pending" | "running" | "done" | "failed" | "skipped"; model?: string; costUsd?: number; count?: number; done?: number; total?: number; error?: string; group?: string; }
@@ -26,7 +27,8 @@ interface Proposal {
 }
 interface Job {
   id: string; bookId: string; afterNodeId: string | null; status: "planning" | "plan_ready" | "writing" | "ready" | "approved" | "discarded" | "failed";
-  step: string | null; brief: { title?: string; goal: string; words: number; povEntryId?: string | null; povTitle?: string | null; notes?: string; reviewers: string[] };
+  step: string | null; brief: { title?: string; goal: string; words: number; povEntryId?: string | null; povTitle?: string | null; notes?: string; reviewers: string[];
+    emAberto?: string[]; rewriteCheck?: { status: "running" | "done" | "failed"; decisoes?: Decisao[]; error?: string } | null };
   plan: Plan | null; draft: string | null; final: string | null; editorNotes: string | null; review: ReviewItem[]; progress: Step[];
   archive: { status: "running" | "ready" | "failed" | "applied"; proposal?: Proposal; error?: string; applied?: Record<string, number>; costUsd?: number } | null;
   nodeId: string | null; costUsd: number; error: string | null; createdAt: string;
@@ -128,7 +130,7 @@ export function NextChapterView({ projectId }: { projectId: string }) {
   }, [jobId]);
   useEffect(() => { setJob(null); setErr(null); void load(); }, [load]);
 
-  const live = job && (job.status === "planning" || job.status === "writing" || job.archive?.status === "running");
+  const live = job && (job.status === "planning" || job.status === "writing" || job.archive?.status === "running" || job.brief.rewriteCheck?.status === "running");
   useEffect(() => {
     if (!live) return;
     const t = window.setInterval(() => void load(), 2500);
@@ -436,6 +438,48 @@ function PlanEditor({ projectId, job, busy, onAct, onDiscard }: {
 
 // ───────────────────────── 3. pronto para aprovar ─────────────────────────
 
+/** Antes de reescrever com as anotações: as perguntas sobre o mundo que só o autor responde. */
+function RewriteCheck({ job, busy, onAct }: { job: Job; busy: boolean; onAct: (fn: () => Promise<unknown>) => Promise<void> }) {
+  const rc = job.brief.rewriteCheck;
+  const [ans, setAns] = useState<Record<number, string>>({});
+  const started = useRef<string | null>(null);
+  const go = (decisoes?: { pergunta: string; resposta: string; onde?: string }[]) => onAct(() => api.post(`/chapter-jobs/${job.id}/write`, { comAnotacoes: true, decisoes }));
+  // nada depende do autor: segue direto para a reescrita
+  useEffect(() => {
+    if (rc?.status === "done" && !(rc.decisoes?.length) && started.current !== job.id && !busy) { started.current = job.id; void go(); }
+  }, [rc?.status, rc?.decisoes?.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!rc) return null;
+  if (rc.status === "running") return <div className="nc-rc"><IconLoader2 size={16} className="spin" /> Separando as anotações que dependem de uma decisão sua sobre o mundo…</div>;
+  if (rc.status === "failed") return (
+    <div className="nc-rc err"><b>Não consegui separar as anotações</b> <span className="muted">({rc.error})</span>
+      <div className="nc-rc-foot"><button className="primary" disabled={busy} onClick={() => void go()}>Reescrever mesmo assim</button>
+        <button disabled={busy} onClick={() => onAct(() => api.post(`/chapter-jobs/${job.id}/rewrite-check`, {}))}>Tentar de novo</button></div>
+    </div>
+  );
+  const ds = rc.decisoes ?? [];
+  if (!ds.length) return <div className="nc-rc"><IconLoader2 size={16} className="spin" /> Nenhuma anotação depende de você. Começando a reescrita…</div>;
+  const answered = ds.filter((_, i) => ans[i]?.trim()).length;
+  return (
+    <div className="nc-rc">
+      <div className="nc-rc-head"><b>Antes de reescrever: {ds.length === 1 ? "1 decisão sua" : `${ds.length} decisões suas`} sobre o mundo</b>
+        <span className="muted">O Escritor não deve inventar isto. O que você responder vira decisão na bíblia e chega a ele como fato; o que ficar em branco, ele resolve sem inventar.</span></div>
+      {ds.map((d, i) => (
+        <div key={i} className="nc-rc-q">
+          <div className="nc-rc-p">{d.pergunta}</div>
+          {d.por_que && <div className="muted nc-rc-why">{d.por_que}{d.anotacoes.length ? ` · anotações ${d.anotacoes.join(", ")}` : ""}{d.onde ? ` · fica em: ${d.onde}` : ""}</div>}
+          {d.opcoes.length > 0 && <div className="nc-rc-opts">{d.opcoes.map((o, k) => <button key={k} className={ans[i] === o ? "on" : ""} onClick={() => setAns({ ...ans, [i]: o })}>{o}</button>)}</div>}
+          <textarea rows={2} value={ans[i] ?? ""} placeholder="Sua resposta (ou escolha uma opção acima e ajuste)" onChange={(e) => setAns({ ...ans, [i]: e.target.value })} />
+        </div>
+      ))}
+      <div className="nc-rc-foot">
+        <button className="primary" disabled={busy} onClick={() => void go(ds.map((d, i) => ({ pergunta: d.pergunta, resposta: ans[i] ?? "", onde: d.onde })))}>
+          <IconPencil size={15} /> {answered ? `Salvar ${answered} ${answered === 1 ? "resposta" : "respostas"} e reescrever` : "Reescrever sem responder"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function ReadyView({ job, busy, onAct, onApproved, onDiscard }: {
   job: Job; busy: boolean; onAct: (fn: () => Promise<unknown>) => Promise<void>; onApproved: (nodeId: string) => void; onDiscard: () => void;
 }) {
@@ -463,6 +507,14 @@ function ReadyView({ job, busy, onAct, onApproved, onDiscard }: {
         <div className="nc-notes"><b>O que o Editor-chefe mudou</b><Prose text={job.editorNotes.split("\n").map((l) => l.replace(/^-\s*/, "• ")).join("\n")} /></div>
       )}
       <div className="nc-text"><Prose text={text} /></div>
+      {(job.brief.emAberto?.length ?? 0) > 0 && (
+        <div className="nc-open">
+          <b>O Escritor deixou em aberto ({job.brief.emAberto!.length})</b>
+          <p className="muted">Fatos do mundo que não estavam definidos nas fichas. Ele não inventou: resolveu a cena sem eles. Responda em "Reescrever com estas anotações" ou registre nas fichas.</p>
+          <ul>{job.brief.emAberto!.map((o, i) => <li key={i}>{o}</li>)}</ul>
+        </div>
+      )}
+      <RewriteCheck job={job} busy={busy} onAct={onAct} />
       {byAgent.length > 0 && (
         <Collapsible title={`O que os revisores apontaram no rascunho (${job.review.length})`}>
           {byAgent.map(([k, list]) => (
@@ -486,8 +538,8 @@ function ReadyView({ job, busy, onAct, onApproved, onDiscard }: {
         })}>
           <IconCheck size={15} /> Aprovar {tab === "final" ? "esta versão" : "o rascunho"} e colocar no livro
         </button>
-        {job.review.length > 0 && job.draft && (
-          <button disabled={busy} onClick={() => onAct(() => api.post(`/chapter-jobs/${job.id}/write`, { comAnotacoes: true }))}
+        {(job.review.length > 0 || (job.brief.emAberto?.length ?? 0) > 0) && job.draft && (
+          <button disabled={busy || job.brief.rewriteCheck?.status === "running"} onClick={() => onAct(() => api.post(`/chapter-jobs/${job.id}/rewrite-check`, {}))}
             title={`O Escritor reescreve cada cena a partir da versão anterior, resolvendo as ${job.review.length} anotações dos revisores. Depois os revisores e o Editor-chefe passam de novo (gasta de novo).`}>
             <IconPencil size={15} /> Reescrever com estas anotações
           </button>
