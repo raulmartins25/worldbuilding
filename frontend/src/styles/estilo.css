@@ -35,3 +35,29 @@
 .sc-form textarea { width: 100%; font-family: var(--font-serif); font-size: 14px; }
 .ai-note-label { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
 .ai-note-msg { font-size: 12.5px; color: var(--muted); }
+/* Vocabulário do mundo: sugestões da IA */
+.sv-sug { border: 1px solid var(--border); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; background: var(--panel-2); }
+.sv-sug-head { display: flex; align-items: center; gap: 8px; font-size: 13px; flex-wrap: wrap; }
+.sv-sug-list { display: flex; flex-direction: column; gap: 2px; max-height: 340px; overflow: auto; }
+.sv-sug-row { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; padding: 4px 4px; border-radius: 6px; cursor: pointer; line-height: 1.4; }
+.sv-sug-row:hover { background: var(--panel); }
+.sv-sug-row.off { opacity: .55; }
+.sv-sug-row input { width: auto; margin-top: 2px; }
+.sv-sug-foot { display: flex; gap: 8px; flex-wrap: wrap; }
+/* Próximo capítulo: o que ficou em aberto e decisões antes de reescrever */
+.nc-open { border: 1px solid color-mix(in srgb, #f59e0b 45%, var(--border)); background: color-mix(in srgb, #f59e0b 7%, var(--panel)); border-radius: 10px; padding: 10px 12px; font-size: 13px; line-height: 1.5; margin: 10px 0; }
+.nc-open p { margin: 3px 0 6px; font-size: 12.5px; }
+.nc-open ul { margin: 0; padding-left: 18px; }
+.nc-rc { border: 1.5px solid var(--accent); background: color-mix(in srgb, var(--accent) 5%, var(--panel)); border-radius: 12px; padding: 12px; margin: 10px 0; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.nc-rc.err { border-color: #ef4444; background: color-mix(in srgb, #ef4444 5%, var(--panel)); }
+.nc-rc > svg { vertical-align: -3px; margin-right: 6px; }
+.nc-rc-head { display: flex; flex-direction: column; gap: 3px; }
+.nc-rc-head .muted { font-size: 12.5px; }
+.nc-rc-q { display: flex; flex-direction: column; gap: 5px; padding-top: 8px; border-top: 1px solid var(--border); }
+.nc-rc-p { font-weight: 600; line-height: 1.45; }
+.nc-rc-why { font-size: 12px; }
+.nc-rc-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.nc-rc-opts button { font-size: 12.5px; padding: 5px 9px; border-radius: 99px; text-align: left; }
+.nc-rc-opts button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+.nc-rc-q textarea { font-size: 13px; }
+.nc-rc-foot { display: flex; gap: 8px; flex-wrap: wrap; }
