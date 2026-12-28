@@ -14,6 +14,7 @@ import { ReferencesTab } from "./drawer/ReferencesTab";
 import { RelationsTab } from "./drawer/RelationsTab";
 import { InterviewTab } from "./drawer/InterviewTab";
 import { VoiceTab } from "./drawer/VoiceTab";
+import { MECHANICS_SPEC, SENSES_SPEC, SpecTab } from "./drawer/SpecTab";
 import { FocusMode } from "./FocusMode";
 
 interface FullEntry {
@@ -21,13 +22,15 @@ interface FullEntry {
   body: unknown; status: string; metadata: Record<string, unknown>; aliases?: string[];
 }
 
-type Tab = "conteudo" | "detalhes" | "voz" | "tags" | "refs" | "relacoes" | "entrevista";
+type Tab = "conteudo" | "detalhes" | "voz" | "sentidos" | "custo" | "tags" | "refs" | "relacoes" | "entrevista";
 
 function tabsFor(type: string | undefined): { k: Tab; label: string }[] {
   const base: { k: Tab; label: string }[] = [
     { k: "conteudo", label: "Conteúdo" },
     { k: "detalhes", label: "Detalhes" },
     ...(type === "character" ? [{ k: "voz" as Tab, label: "Voz" }] : []),
+    ...(type === "location" || type === "region" ? [{ k: "sentidos" as Tab, label: "Sentidos" }] : []),
+    ...(type && ["magic_system", "item", "species", "creature", "deity", "religion", "lore"].includes(type) ? [{ k: "custo" as Tab, label: "Custo e limites" }] : []),
     { k: "tags", label: "Tags" },
     { k: "refs", label: "Referências" },
     { k: "relacoes", label: "Relações" },
@@ -163,6 +166,8 @@ export function EntryDrawer({ entryId, projectId, onClose }: { entryId: string; 
         )}
         {tab === "detalhes" && entry && <DetailsTab entryId={entryId} type={entry.type} initialMetadata={entry.metadata ?? {}} />}
         {tab === "voz" && <VoiceTab entryId={entryId} />}
+        {tab === "sentidos" && <SpecTab entryId={entryId} spec={SENSES_SPEC} />}
+        {tab === "custo" && <SpecTab entryId={entryId} spec={MECHANICS_SPEC} />}
         {tab === "tags" && <TagsTab entryId={entryId} projectId={projectId} />}
         {tab === "refs" && <ReferencesTab entryId={entryId} />}
         {tab === "relacoes" && <RelationsTab entryId={entryId} projectId={projectId} />}
