@@ -8,7 +8,7 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { Fragment, Slice } from "@tiptap/pm/model";
 import {
   IconSparkles, IconX, IconCopy, IconCheck, IconRefresh, IconArrowBarToDown, IconReplace, IconChevronDown,
-  IconSend, IconAlertTriangle, IconLoader2,
+  IconSend, IconAlertTriangle, IconLoader2, IconNote,
 } from "@tabler/icons-react";
 import { api, ApiError } from "../../lib/api";
 import { countWords, fmt } from "../../lib/manuscript";
@@ -194,10 +194,45 @@ export function useSelectionAI(editor: Editor | null, projectId: string, nodeId:
 }
 
 // ── menu de ações (bolha sobre a seleção e botão da barra) ──
-export function AiActions({ onRun, compact, hasSelection }: { onRun: (a: AiAction, instruction?: string) => void; compact?: boolean; hasSelection: boolean }) {
+export function AiActions({ onRun, compact, hasSelection, onNote }: {
+  onRun: (a: AiAction, instruction?: string) => void; compact?: boolean; hasSelection: boolean;
+  /** "Nota para a IA": guarda a nota no trecho selecionado; analyze = já pede a análise */
+  onNote?: (note: string, analyze: boolean) => Promise<boolean>;
+}) {
   const [more, setMore] = useState(false);
   const [ask, setAsk] = useState("");
+  const [noting, setNoting] = useState(false);
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
   const send = () => { const q = ask.trim(); if (q) { onRun("custom", q); setAsk(""); setMore(false); } };
+  const saveNote = async (analyze: boolean) => {
+    const t = note.trim();
+    if (!t || !onNote || saving) return;
+    setSaving(true);
+    try { if (await onNote(t, analyze)) { setNote(""); setNoting(false); } } finally { setSaving(false); }
+  };
+  if (hasSelection && noting && onNote) {
+    return (
+      <div className={`ai-actions ai-note${compact ? " compact" : ""}`}>
+        <div className="ai-note-head"><IconNote size={15} /> <b>Nota para a IA</b><span className="muted">sobre o trecho selecionado</span></div>
+        <textarea autoFocus value={note} rows={3} maxLength={2000} disabled={saving}
+          placeholder="O que incomoda ou o que você quer aqui? Ex.: o diálogo ficou artificial, a Selena não falaria assim."
+          onChange={(e) => setNote(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") { e.preventDefault(); setNoting(false); }
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void saveNote(true); }
+          }} />
+        <div className="ai-note-btns">
+          <button className="ai-act" disabled={saving} onMouseDown={(e) => { e.preventDefault(); setNoting(false); }}>Cancelar</button>
+          <span className="grow" />
+          <button className="ai-act" disabled={!note.trim() || saving} onMouseDown={(e) => { e.preventDefault(); void saveNote(false); }} title="Guarda a nota; analise depois junto com as outras">Salvar nota</button>
+          <button className="ai-act primary" disabled={!note.trim() || saving} onMouseDown={(e) => { e.preventDefault(); void saveNote(true); }} title="Guarda a nota e já pede a análise (Ctrl+Enter)">
+            <IconSparkles size={14} /> Analisar com IA
+          </button>
+        </div>
+      </div>
+    );
+  }
   if (!hasSelection) {
     return (
       <div className="ai-actions">
@@ -217,6 +252,11 @@ export function AiActions({ onRun, compact, hasSelection }: { onRun: (a: AiActio
       <button className={`ai-act${more ? " on" : ""}`} onMouseDown={(e) => { e.preventDefault(); setMore((v) => !v); }}>
         Mais <IconChevronDown size={13} />
       </button>
+      {onNote && (
+        <button className="ai-act ai-act-note" onMouseDown={(e) => { e.preventDefault(); setMore(false); setNoting(true); }} title="Deixe uma nota neste trecho para a IA analisar e propor soluções">
+          <IconNote size={14} /> Nota para a IA
+        </button>
+      )}
       {more && (
         <div className="ai-more">
           {MORE_ACTIONS.map((a) => (
