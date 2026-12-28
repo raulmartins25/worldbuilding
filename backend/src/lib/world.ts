@@ -5,7 +5,7 @@ import { sql } from "../db/raw";
 export const SENSE_TYPES = new Set(["location", "region"]);
 export const RULE_TYPES = new Set(["magic_system", "item", "species", "creature", "deity", "religion", "lore"]);
 
-export const SENSE_FIELDS = ["visao", "sons", "cheiros", "texturas", "gostos", "luz", "vida", "perigos", "detalhe", "evitar"] as const;
+export const SENSE_FIELDS = ["visao", "sons", "cheiros", "texturas", "gostos", "luz", "vida", "perigos", "detalhe", "evitar", "vocabulario"] as const;
 export const RULE_FIELDS = ["efeito", "custo", "limite", "excecoes", "sinais", "quem_pode", "consequencia", "nunca"] as const;
 export type Senses = Record<(typeof SENSE_FIELDS)[number], string> & { entry_id?: string };
 export type Mechanics = Record<(typeof RULE_FIELDS)[number], string> & { entry_id?: string };
@@ -22,6 +22,7 @@ export function senseLines(s: Senses): string[] {
   if (t(s.perigos)) out.push(`Perigos: ${t(s.perigos)}`);
   if (t(s.detalhe)) out.push(`Detalhe que só este lugar tem: ${t(s.detalhe)}`);
   if (t(s.evitar)) out.push(`Ao descrever, evite: ${t(s.evitar)}`);
+  if (t(s.vocabulario)) out.push(`Fala local (use nos diálogos e na voz de quem é daqui): ${t(s.vocabulario)}`);
   return out;
 }
 
