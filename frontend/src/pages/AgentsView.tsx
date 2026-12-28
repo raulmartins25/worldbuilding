@@ -4,7 +4,7 @@ import { IconRobot, IconRestore, IconChevronDown, IconChevronRight, IconCheck } 
 import { api } from "../lib/api";
 import { RulesCard } from "./RulesCard";
 import { ProviderCard } from "./ChatMode";
-import { BannedCard, SamplesCard } from "./StyleCards";
+import { BannedCard, SamplesCard, WorldVocabCard } from "./StyleCards";
 
 interface ModelInfo { id: string; label: string; vendor: string; price: [number, number]; note?: string; }
 interface Agent {
@@ -194,6 +194,7 @@ export function AgentsView({ projectId }: { projectId: string }) {
         )}
 
         <RulesCard projectId={projectId} />
+        <WorldVocabCard projectId={projectId} />
         <BannedCard projectId={projectId} />
         <SamplesCard projectId={projectId} />
 
