@@ -111,7 +111,7 @@ export function chapterFormText(c: { target_words?: unknown; zoom?: unknown; ten
 }
 
 export interface OutlineCtx {
-  bible: string; arc: string; chapters: string; states: string; secrets: string; promises: string; characters: string; tamanho: string;
+  bible: string; arc: string; chapters: string; states: string; secrets: string; promises: string; characters: string; tamanho: string; world?: string;
 }
 
 const ARCHITECT = "Você é o ARQUITETO de um romance em português do Brasil: cuida da estrutura. Use SÓ fatos DECIDIDOS da bíblia; se precisar de algo em aberto, proponha e marque \"(proposta)\". " +
@@ -162,6 +162,7 @@ export function scenesMessages(cfg: AgentConfig, ctx: OutlineCtx, targets: strin
     ctx.states && `## Estado dos personagens antes destes capítulos\n${ctx.states}`,
     ctx.secrets && `## Segredos (quem sabe desde quando; quando o leitor descobre)\n${ctx.secrets}`,
     ctx.promises && `## Promessas e pagamentos\n${ctx.promises}`,
+    ctx.world && `## Lugares (sentidos) e regras do mundo (custo e limites) — use nos campos "sentidos" e "regras_mundo"\n${ctx.world}`,
     `## Capítulos a roteirizar (cada um com o tamanho, o zoom e a temperatura da linha "Forma"; padrão: cerca de ${words} palavras)\n${targets}`,
     instruction && `## Pedido do autor\n${instruction}`,
   ].filter(Boolean).join("\n\n");
