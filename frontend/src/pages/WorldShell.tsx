@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ChatQueueBanner } from "./ChatMode";
 import { useLocation, useNavigate, useParams, Route, Routes } from "react-router-dom";
 import { IconWorld, IconSearch, IconPalette, IconLayoutSidebar, IconMenu2, IconX, IconDots, IconCheck } from "@tabler/icons-react";
 import { api } from "../lib/api";
@@ -276,6 +277,7 @@ export function WorldShell() {
           </aside>
         </div>
       )}
+      {pid && <ChatQueueBanner projectId={pid} />}
       {pid && <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} projectId={pid} onLens={selectLens} />}
       {batchOpen && pid && (
         <BatchImportModal
