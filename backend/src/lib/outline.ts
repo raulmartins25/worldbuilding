@@ -5,6 +5,8 @@ import { JSON_ONLY } from "./jsonAgent";
 import type { Structure } from "./structures";
 
 export interface Present { nome: string; fisico?: string; emocional?: string; sabe?: string; nao_sabe?: string; quer?: string; esconde?: string; itens?: string; }
+export interface Saida { nome: string; onde?: string; fisico?: string; emocional?: string; itens?: string; sabe?: string; }
+export interface Objeto { objeto: string; com?: string; onde?: string; }
 export interface Batida { acao: string; subtexto?: string; sentidos?: string; }
 export type Desfecho = "" | "sim" | "sim_mas" | "nao" | "nao_e";
 export const DESFECHOS: Record<Exclude<Desfecho, "">, string> = {
@@ -21,6 +23,7 @@ export interface SceneBrief {
   regras_mundo?: string; termos?: string; tratamento?: string;
   palavras?: number; ritmo?: string; proporcao?: string; estilo?: string; limites?: string;
   ajustes?: string[];
+  estados_saida?: Saida[]; objetos?: Objeto[];
 }
 export interface Check { gravidade: "alta" | "media" | "baixa"; texto: string; capitulo?: number | null; }
 
@@ -58,6 +61,10 @@ export function normalizeBrief(b: any): SceneBrief {
     regras_mundo: S(b.regras_mundo), termos: S(b.termos, 1200), tratamento: S(b.tratamento, 1200),
     palavras: Math.max(150, Math.min(6000, Math.round(Number(b.palavras) || 900))), ritmo: S(b.ritmo, 300), proporcao: S(b.proporcao, 300),
     estilo: S(b.estilo, 1500), limites: S(b.limites, 800), ajustes: LIST(b.ajustes, 20),
+    estados_saida: (Array.isArray(b.estados_saida) ? b.estados_saida : []).filter((x: any) => x?.nome).slice(0, 14).map((x: any) => ({
+      nome: S(x.nome, 120), onde: S(x.onde, 300), fisico: S(x.fisico, 400), emocional: S(x.emocional, 400), itens: S(x.itens, 300), sabe: S(x.sabe, 600),
+    })),
+    objetos: (Array.isArray(b.objetos) ? b.objetos : []).filter((x: any) => x?.objeto).slice(0, 20).map((x: any) => ({ objeto: S(x.objeto, 120), com: S(x.com, 120), onde: S(x.onde, 300) })),
   };
 }
 
@@ -92,6 +99,14 @@ export function sceneBriefText(b: SceneBrief) {
   L.push("### Forma");
   add("Tamanho", b.palavras ? `cerca de ${b.palavras} palavras` : ""); add("Ritmo", b.ritmo); add("Proporção", b.proporcao); add("Regras de estilo que mais pesam aqui", b.estilo); add("Limites de conteúdo", b.limites);
   list("Ajustes marcados pelo autor ou pelo elenco", b.ajustes);
+  if (b.estados_saida?.length || b.objetos?.length) {
+    L.push("### Como cada um sai da cena (termine a cena com eles exatamente assim)");
+    for (const x of b.estados_saida ?? []) {
+      const parts = [x.onde && `onde: ${x.onde}`, x.fisico && `corpo: ${x.fisico}`, x.emocional && `emoção: ${x.emocional}`, x.itens && `com ele/ela: ${x.itens}`, x.sabe && `agora sabe: ${x.sabe}`].filter(Boolean);
+      L.push(`- ${x.nome}${parts.length ? ` — ${parts.join("; ")}` : ""}`);
+    }
+    for (const o of b.objetos ?? []) L.push(`- objeto ${o.objeto}: ${[o.com && `com ${o.com}`, o.onde && `em ${o.onde}`].filter(Boolean).join(", ") || "?"}`);
+  }
   return L.filter((l, i) => !(l.startsWith("###") && (L[i + 1] === undefined || L[i + 1].startsWith("###")))).join("\n");
 }
 
@@ -145,13 +160,16 @@ const BRIEF_FORMAT = `{"titulo":"…","pov":"…","local":"lugar","quando":"data
 "saida":"como cada um sai","gancho":"…","batidas":[{"acao":"o que acontece","subtexto":"o que está por baixo e não é dito","sentidos":"um detalhe sensorial que ancora a batida"}],
 "momento":"…","subtrama":"…","tema":"…","pistas":["…"],"pagamentos":["…"],"revela":"informação nova para o leitor","nao_revelar":"o que ainda NÃO pode aparecer",
 "regras_mundo":"regras usadas: custo, limite, como aparece na prosa","termos":"termos do glossário usados","tratamento":"como os presentes se tratam (títulos)",
-"palavras":900,"ritmo":"…","proporcao":"diálogo/ação/descrição","estilo":"as regras de estilo que mais pesam nesta cena","limites":"limites de conteúdo que se aplicam"}`;
+"palavras":900,"ritmo":"…","proporcao":"diálogo/ação/descrição","estilo":"as regras de estilo que mais pesam nesta cena","limites":"limites de conteúdo que se aplicam",
+"estados_saida":[{"nome":"…","onde":"onde está ao fim da cena","fisico":"…","emocional":"…","itens":"o que carrega agora","sabe":"o que descobriu NESTA cena"}],
+"objetos":[{"objeto":"objeto importante","com":"quem está com ele","onde":"onde está"}]}`;
 
 export function scenesMessages(cfg: AgentConfig, ctx: OutlineCtx, targets: string, words: number, instruction?: string) {
   const system = [ARCHITECT,
     "Camada 3 — ROTEIRO DE CENAS dos capítulos pedidos. Cada capítulo tem 2 a 5 cenas, somando o tamanho do capítulo. O roteiro de cada cena precisa ter TUDO o que o Escritor precisa para escrever sem adivinhar: preencha todos os campos.",
     "Dramaturgia: toda cena tem um VALOR que muda de carga (de + para −, ou de − para +); se nada muda, não é cena — junte com outra. Prefira desfechos \"sim, mas\" e \"não, e\"; evite vários \"sim\" seguidos. Batidas com subtexto (o que fica por baixo do que se diz) e um detalhe sensorial cada. Hora, clima e sentidos coerentes com o calendário e o lugar.",
     "Forma do capítulo: respeite o tamanho, o ZOOM (panorâmico = resume tempo e cobre muito chão; equilibrado; close = quase tempo real, muito detalhe) e a TEMPERATURA (1 calmaria … 5 clímax) de cada capítulo ao dividir as cenas e escolher o ritmo.",
+    "Continuidade cena a cena: preencha \"estados_saida\" de todos os presentes e \"objetos\" para os objetos importantes. O estado de ENTRADA de um personagem é o de SAÍDA da última cena em que ele apareceu (ferimento não some sem cura, objeto não muda de mão sem cena, ninguém esquece o que descobriu).",
     "Continuidade: o estado de cada personagem ao entrar numa cena é o estado em que saiu da anterior (ferimentos, cansaço, magia gasta, objetos, posição); ninguém sabe o que ainda não descobriu; revele segredos só no capítulo marcado; plante e pague as promessas nos capítulos marcados; respeite o custo e o limite da magia e o tratamento entre os personagens.",
     `Também devolva o estado de cada personagem importante no FIM de cada capítulo roteirizado.`,
     `${JSON_ONLY} Formato: {"capitulos":[{"numero":3,"cenas":[${BRIEF_FORMAT}]}],"estados_fim":[{"capitulo":3,"personagem":"…","onde":"…","fisico":"…","emocional":"…","poder":"…","itens":"…","sabe":"o que descobriu até aqui"}],${CHECKS}}`,
