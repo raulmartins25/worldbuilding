@@ -162,7 +162,7 @@ export async function aiRoutes(app: FastifyInstance) {
           "Se não houver inconsistências, retorne {\"findings\":[]}.",
       },
       { role: "user", content: text },
-    ], { json: true, temperature: 0.2 });
+    ], { json: true, temperature: 0.2 }, { projectId: pid, userId: req.user.sub, action: "universo" });
 
     let findings: { title: string; detail?: string; severity?: string; entries?: string[] }[] = [];
     try {
@@ -237,7 +237,7 @@ export async function aiRoutes(app: FastifyInstance) {
     });
     const send = (obj: unknown) => reply.raw.write(`data: ${JSON.stringify(obj)}\n\n`);
     try {
-      await chatStream(messages, { temperature: 0.85 }, (delta) => send({ delta }));
+      await chatStream(messages, { temperature: 0.85 }, (delta) => send({ delta }), { projectId: entry.projectId, userId: req.user.sub, action: "entrevista" });
       send({ done: true });
     } catch (e) {
       send({ error: e instanceof Error ? e.message : "erro" });
@@ -276,7 +276,7 @@ export async function aiRoutes(app: FastifyInstance) {
           "'title' = nome curto e específico; 'summary' = UMA frase. Máximo 30 fichas. Em português.\n\nCHAVES DO TEMPLATE:\n" + keys,
       },
       { role: "user", content: "CONTEXTO DO MUNDO:\n" + world.slice(0, 6000) + `\n\nDOCUMENTO (tipo "${type}"):\n` + text.slice(0, 16000) },
-    ], { json: true, temperature: 0.3 });
+    ], { json: true, temperature: 0.3 }, { projectId: pid, userId: req.user.sub, action: "universo" });
     let out: { entities?: { title?: string; summary?: string; metadata?: Record<string, unknown> }[] } = {};
     try { out = JSON.parse(raw); } catch { throw httpError(502, "ai_invalid_response"); }
     const entities = (Array.isArray(out.entities) ? out.entities : [])
@@ -314,7 +314,7 @@ export async function aiRoutes(app: FastifyInstance) {
           'Responda SOMENTE JSON: {"options":[5 strings]}. Em português.',
       },
       { role: "user", content: `CONTEXTO DO MUNDO:\n${world.slice(0, 4000)}${seedTxt}\n\nRESPOSTAS ATÉ AGORA:\n${ans}${excludeTxt}\n\nPERGUNTA: ${question}` },
-    ], { json: true, temperature: 0.9, model: FAST_MODEL });
+    ], { json: true, temperature: 0.9, model: FAST_MODEL }, { projectId: pid, userId: req.user.sub, action: "universo" });
     let out: { options?: string[] } = {};
     try { out = JSON.parse(raw); } catch { throw httpError(502, "ai_invalid_response"); }
     return { options: (out.options ?? []).filter((o) => typeof o === "string" && o.trim()).slice(0, 5) };
@@ -345,7 +345,7 @@ export async function aiRoutes(app: FastifyInstance) {
           "NUNCA relacione com fichas que não estão no contexto. Em português.",
       },
       { role: "user", content: `CONTEXTO (fichas existentes):\n${world.slice(0, 6000)}${seedTxt}\n\nRESPOSTAS:\n${ans}` },
-    ], { json: true, temperature: 0.5 });
+    ], { json: true, temperature: 0.5 }, { projectId: pid, userId: req.user.sub, action: "universo" });
     let out: { title?: string; summary?: string; metadata?: Record<string, unknown>; relationships?: { target?: string; type?: string }[] } = {};
     try { out = JSON.parse(raw); } catch { throw httpError(502, "ai_invalid_response"); }
     if (!out.title) out.title = answers.nome || answers.title || "Nova ficha";
@@ -441,7 +441,7 @@ export async function aiRoutes(app: FastifyInstance) {
             "Use SOMENTE os tipos permitidos. Em português.\n\nTIPOS PERMITIDOS E CAMPOS:\n" + tplHint,
         },
         { role: "user", content: `DOCUMENTO "${d.name}":\n\n${d.full.slice(0, 55000)}` },
-      ], { json: true, temperature: 0.2, model: EXTRACT_MODEL });
+      ], { json: true, temperature: 0.2, model: EXTRACT_MODEL }, { projectId: pid, userId: req.user.sub, action: "universo" });
       let ents: Ext[] = [];
       try {
         const p = JSON.parse(raw) as { entities?: Ext[] };
@@ -485,7 +485,7 @@ export async function aiRoutes(app: FastifyInstance) {
               'Responda SOMENTE JSON: {"groups":[{"canonicalTitle","indices":[números]}]}. Todo índice em EXATAMENTE um grupo.',
           },
           { role: "user", content: list },
-        ], { json: true, temperature: 0.1 });
+        ], { json: true, temperature: 0.1 }, { projectId: pid, userId: req.user.sub, action: "universo" });
         const gs = (JSON.parse(raw).groups ?? []) as { canonicalTitle?: string; indices?: number[] }[];
         const seenLocal = new Set<number>();
         for (const g of gs) {
@@ -577,7 +577,7 @@ export async function aiRoutes(app: FastifyInstance) {
           "Seja generoso nas relações plausíveis (família, aliados, inimigos, mentor/aprendiz, pertence a facção/sistema, governa, aparece em local). Em português.",
       },
       { role: "user", content: `FICHAS:\n${entList}\n\nFICHAS JÁ EXISTENTES NO MUNDO:\n${world.slice(0, 3000)}` },
-    ], { json: true, temperature: 0.4 });
+    ], { json: true, temperature: 0.4 }, { projectId: pid, userId: req.user.sub, action: "universo" });
     let rels: { source?: string; target?: string; type?: string }[] = [];
     try { rels = (JSON.parse(relRaw).relationships ?? []) as typeof rels; } catch { rels = []; }
     for (const r of rels) {
@@ -628,7 +628,7 @@ export async function aiRoutes(app: FastifyInstance) {
           (title?.trim() ? ` chamada "${title.trim()}".` : " (invente o nome).") +
           (importance != null ? ` Peso na história: ${importance} de 4.` : ""),
       },
-    ], { json: true, temperature: 0.8 });
+    ], { json: true, temperature: 0.8 }, { projectId: pid, userId: req.user.sub, action: "universo" });
     let out: { title?: string; summary?: string; metadata?: Record<string, unknown> } = {};
     try { out = JSON.parse(raw); } catch { throw httpError(502, "ai_invalid_response"); }
     return { title: out.title ?? title ?? "", summary: out.summary ?? "", metadata: out.metadata ?? {} };
@@ -652,7 +652,7 @@ export async function aiRoutes(app: FastifyInstance) {
           "localização, linha do tempo). Cada item {\"issue\"}: 1 frase citando a ficha e o conflito. Vazio se nada contradiz.",
       },
       { role: "user", content: "BÍBLIA:\n" + world + "\n\nTRECHO DA CENA:\n" + (text.slice(0, 6000) || "(cena vazia)") },
-    ], { json: true, temperature: 0.5 });
+    ], { json: true, temperature: 0.5 }, { projectId: pid, userId: req.user.sub, action: "universo" });
     let out: { whisper?: string; continuity?: { issue?: string }[] } = {};
     try { out = JSON.parse(raw); } catch { throw httpError(502, "ai_invalid_response"); }
     const continuity = Array.isArray(out.continuity) ? out.continuity.filter((c) => c?.issue).map((c) => ({ issue: c.issue as string })) : [];
@@ -683,7 +683,7 @@ export async function aiRoutes(app: FastifyInstance) {
         "'a fantasy world map, top-down'; sem texto ilegível). " +
         "Nunca inclua 'ask' e 'prompt' juntos.\n\nCONTEXTO DO MUNDO:\n" + text,
     };
-    const raw = await chat([sys, ...messages], { json: true, temperature: 0.6 });
+    const raw = await chat([sys, ...messages], { json: true, temperature: 0.6 }, { projectId: pid, userId: req.user.sub, action: "universo" });
     let out: { ask?: string; prompt?: string } = {};
     try { out = JSON.parse(raw); } catch { throw httpError(502, "ai_invalid_response"); }
     return { ask: out.ask ?? null, prompt: out.prompt ?? null };
@@ -717,7 +717,7 @@ export async function aiRoutes(app: FastifyInstance) {
           "Máximo 8 sugestões, priorize as mais fundamentadas.",
       },
       { role: "user", content: text },
-    ], { json: true, temperature: 0.5, model: FAST_MODEL });
+    ], { json: true, temperature: 0.5, model: FAST_MODEL }, { projectId: pid, userId: req.user.sub, action: "universo" });
 
     let suggestions: { source: string; target: string; type: string; reason?: string }[] = [];
     try {
@@ -759,7 +759,7 @@ export async function aiRoutes(app: FastifyInstance) {
       `específica numa ficha, inclua no JSON o campo "suggestion": {"entryTitle":"...","field":"summary"|"status","value":"..."} ` +
       `(status ∈ draft|canon|archived). Se ainda estiver conversando, use "suggestion": null. Responda SOMENTE JSON: {"reply":"...","suggestion":...}.`;
 
-    const raw = await chat([{ role: "system", content: sys }, ...messages], { json: true, temperature: 0.4 });
+    const raw = await chat([{ role: "system", content: sys }, ...messages], { json: true, temperature: 0.4 }, { projectId: pid, userId: req.user.sub, action: "universo" });
     let parsed: { reply?: string; suggestion?: unknown };
     try { parsed = JSON.parse(raw); } catch { parsed = { reply: raw, suggestion: null }; }
     return { reply: parsed.reply ?? "", suggestion: parsed.suggestion ?? null };
