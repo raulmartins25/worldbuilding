@@ -70,9 +70,21 @@ function offToPos(ix: DocIndex, off: number): number | null {
   return null;
 }
 
-export function findQuote(ix: DocIndex, quote: string | null): { from: number; to: number } | null {
+/** Posição do editor → deslocamento no texto indexado (para lembrar qual ocorrência de um trecho repetido). */
+export function posToOffset(ix: DocIndex, pos: number): number {
+  for (const s of ix.segs) if (pos >= s.pos && pos <= s.pos + s.len) return s.off + (pos - s.pos);
+  return 0;
+}
+
+/** Acha o trecho no documento. Com "near", entre várias ocorrências iguais escolhe a mais perto dessa posição. */
+export function findQuote(ix: DocIndex, quote: string | null, near?: number): { from: number; to: number } | null {
   if (!quote || quote.trim().length < 2) return null;
   let start = ix.text.indexOf(quote);
+  if (start >= 0 && near != null && near < 1_000_000_000) {
+    for (let i = ix.text.indexOf(quote, start + 1); i >= 0; i = ix.text.indexOf(quote, i + 1)) {
+      if (Math.abs(i - near) < Math.abs(start - near)) start = i;
+    }
+  }
   let end = start + quote.length;
   if (start < 0) {
     ix.norm ??= normMap(ix.text);
@@ -94,7 +106,7 @@ function build(doc: PMNode, comments: ReviewComment[], active: string | null) {
   const ix = indexDoc(doc);
   const decos: Decoration[] = [];
   for (const c of open) {
-    const r = findQuote(ix, c.quote);
+    const r = findQuote(ix, c.quote, c.position);
     if (!r) continue;
     decos.push(Decoration.inline(r.from, r.to, {
       class: `rv-mark rv-${c.severity}${c.id === active ? " rv-active" : ""}`, "data-comment-id": c.id,
