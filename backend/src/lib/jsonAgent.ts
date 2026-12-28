@@ -58,13 +58,13 @@ type AgentMeta = Parameters<typeof runAgent>[2];
 /** Chama o agente e garante JSON válido: se vier cortado (limite de tokens) ou fora do formato, tenta de novo uma vez,
  *  com mais espaço e pedindo concisão. O custo devolvido soma as duas chamadas. */
 export async function runJsonAgent(cfg: AgentConfig, msgs: AgentMsgs, meta: AgentMeta) {
-  const first = await runAgent(cfg, msgs, meta);
+  const first = await runAgent(cfg, msgs, { ...meta, json: true });
   const max = meta.maxTokens ?? 4000;
   const cut = (first.tokensOut ?? 0) >= max * 0.95;
   // resposta cortada pelo limite não é consertada (fecharia o JSON com conteúdo faltando): pede de novo com mais espaço
   try { parseJson(first.text, { repair: !cut }); return first; } catch { console.warn(`[json] ${meta.action}: ${cut ? "resposta cortada" : "fora do formato mesmo após conserto"} (${first.text.length} caracteres)`); }
   const [sys, ...rest] = msgs;
   const again = [{ role: sys.role, content: `${sys.content}\n\nIMPORTANTE: a resposta anterior ${cut ? "ficou longa demais e foi cortada" : "não veio em JSON válido"}. Seja mais conciso e devolva SOMENTE o JSON completo e válido, sem texto antes ou depois.` }, ...rest] as AgentMsgs;
-  const second = await runAgent(cfg, again, { ...meta, action: `${meta.action}_retry`, maxTokens: cut ? Math.min(max * 2, 32000) : max });
+  const second = await runAgent(cfg, again, { ...meta, json: true, action: `${meta.action}_retry`, maxTokens: cut ? Math.min(max * 2, 32000) : max });
   return { ...second, costUsd: (first.costUsd ?? 0) + (second.costUsd ?? 0) };
 }
