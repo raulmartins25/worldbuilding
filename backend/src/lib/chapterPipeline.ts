@@ -221,6 +221,7 @@ export function writerMessages(cfg: AgentConfig, bible: Bible, brief: Brief, pla
     "Você é o ESCRITOR de um romance em português do Brasil. Escreva UMA cena do capítulo, como prosa final de livro publicado.",
     "Regras: imite a voz, o ritmo, a pessoa narrativa e o tempo verbal do texto anterior; dramatize (cena, ação, diálogo, sensação) em vez de resumir; " +
     "diálogos com travessão (—) no padrão brasileiro; respeite as fichas e o que já aconteceu; não antecipe cenas seguintes; termine no ponto da virada da cena.",
+    "Mundo: quando uma regra entrar em cena (magia, tecnologia, dom de espécie), mostre o custo e os sinais descritos na ficha e não passe do limite. Nos lugares, use os sentidos da ficha (som, cheiro, textura, luz) — um ou dois detalhes por vez, nunca a lista inteira.",
     "Evite vícios de texto de IA: nada de \"respirou fundo\", \"o tempo pareceu parar\", \"um arrepio percorreu\", frases de efeito no fim de cada parágrafo, tríades de adjetivos, explicar o que a cena já mostrou.",
     "Formato: só o texto da cena, sem título, sem comentários, sem Markdown (pode usar *itálico* para pensamentos e ênfase). Parágrafos separados por linha em branco.",
     `Tamanho: cerca de ${c.palavras ?? Math.round(brief.words / plan.cenas.length)} palavras.`,
