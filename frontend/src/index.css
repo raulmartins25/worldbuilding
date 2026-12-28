@@ -1,5 +1,6 @@
 @import "./styles/comentarios.css";
 @import "./styles/estilo.css";
+@import "./styles/claude.css";
 :root {
   /* superfícies — interface neutra e clara */
   --bg: #f5f6f8;
