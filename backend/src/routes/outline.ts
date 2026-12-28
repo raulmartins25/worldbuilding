@@ -5,6 +5,7 @@ import { z } from "zod";
 import { sql } from "../db/raw";
 import { httpError, requireProject } from "../lib/guard";
 import { STRUCTURES, STRUCTURE_BY_KEY } from "../lib/structures";
+import { continuity } from "../lib/continuity";
 import { chapterFormText, normalizeBrief, normTension, normZoom } from "../lib/outline";
 import { JOB_LABEL, arcText, recordDecision, startOutlineJob, fold } from "../lib/outlineJobs";
 import { upsertEntries, linkEntries } from "../lib/worldWriter";
@@ -49,7 +50,7 @@ export async function outlineRoutes(app: FastifyInstance) {
     return {
       arc: arc ?? null,
       chapters: chapters.map((c) => ({ ...c, scenes: scenes.filter((s) => s.chapter_id === c.id) })),
-      states, secrets, promises, jobs, jobLabels: JOB_LABEL,
+      states, secrets, promises, jobs, jobLabels: JOB_LABEL, continuity: await continuity(pid),
       structures: STRUCTURES.map((s) => ({ key: s.key, name: s.name, summary: s.summary, bestFor: s.bestFor, beats: s.beats })),
     };
   });
