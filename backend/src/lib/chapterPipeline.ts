@@ -6,6 +6,8 @@ import { citedEntries, entityBrief } from "./storyContext";
 import { beatLine, normalizeBrief, sceneBriefText, type SceneBrief } from "./outline";
 import { continuityFor, promisesText, secretsText } from "./outlineJobs";
 import { MODELS } from "./agents";
+import { activeBanned, scanBanned } from "./voice";
+import { runJsonAgent } from "./jsonAgent";
 import {
   buildPrompt, parseComments, anchorQuote, normMap, SEVERITY, REVIEW_AGENTS, type ReviewAgent, type ReviewContext,
 } from "./review";
@@ -17,7 +19,12 @@ export interface Brief {
   notes?: string; reviewers: ReviewAgent[]; outlineChapterId?: string | null;
   /** "Reescrever com estas anotações": o rascunho anterior (por cena) e o que os revisores apontaram nele. */
   rewrite?: { scenes: string[]; items: ReviewItem[] } | null;
+  /** O que o Escritor deixou sem definir (fatos do mundo que não estavam nas fichas). */
+  emAberto?: string[];
+  /** Separação das anotações que dependem de uma decisão do autor, antes de reescrever. */
+  rewriteCheck?: { status: "running" | "done" | "failed"; decisoes?: Decisao[]; error?: string; at?: string } | null;
 }
+export interface Decisao { anotacoes: number[]; pergunta: string; por_que: string; opcoes: string[]; onde: string; }
 
 const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 /** As anotações que tocam a cena i (pelo trecho citado) e as gerais (sem trecho, ou com trecho que não aparece em nenhuma cena). */
@@ -237,6 +244,8 @@ export function writerMessages(cfg: AgentConfig, bible: Bible, brief: Brief, pla
     "Mundo: quando uma regra entrar em cena (magia, tecnologia, dom de espécie), mostre o custo e os sinais descritos na ficha e não passe do limite. Nos lugares, use os sentidos da ficha (som, cheiro, textura, luz) — um ou dois detalhes por vez, nunca a lista inteira.",
     "Evite vícios de texto de IA: nada de \"respirou fundo\", \"o tempo pareceu parar\", \"um arrepio percorreu\", frases de efeito no fim de cada parágrafo, tríades de adjetivos, explicar o que a cena já mostrou.",
     "Formato: só o texto da cena, sem título, sem comentários, sem Markdown (pode usar *itálico* para pensamentos e ênfase). Parágrafos separados por linha em branco.",
+    `Fatos do mundo: use só o que está nas fichas, nas regras, no roteiro e nas notas do autor. Se a cena (ou uma anotação a resolver) pedir um fato que não está definido — uma regra, um custo, um motivo, um objeto, uma tecnologia, um costume — NÃO invente: resolva com o que já existe (ação, reação, subtexto, silêncio) e, depois do texto da cena, numa linha só com ${OPEN_SEP}, liste um item por linha com o que ficou sem definição. Se nada ficou em aberto, não escreva essa linha.`,
+    "Vocabulário: só palavras e objetos que existem no nível de tecnologia e na cultura deste mundo; nada de anacronismos (máquinas, unidades, expressões e objetos de outra época).",
     `Tamanho: cerca de ${c.palavras ?? Math.round(brief.words / plan.cenas.length)} palavras.`,
     authorBlock(cfg),
   ].filter(Boolean).join("\n\n");
@@ -262,6 +271,14 @@ export function writerMessages(cfg: AgentConfig, bible: Bible, brief: Brief, pla
 }
 
 const NOTES_SEP = "=====NOTAS=====";
+export const OPEN_SEP = "=====EM ABERTO=====";
+/** Separa o texto da cena da lista do que o Escritor deixou em aberto. */
+export function splitOpen(raw: string) {
+  const i = raw.indexOf(OPEN_SEP);
+  if (i < 0) return { text: raw, open: [] as string[] };
+  const open = raw.slice(i + OPEN_SEP.length).split("\n").map((l) => l.replace(/^[\s\-*•\d.)]+/, "").trim()).filter((l) => l.length > 3).slice(0, 12);
+  return { text: raw.slice(0, i).trim(), open };
+}
 
 export function editorMessages(cfg: AgentConfig, bible: Bible, brief: Brief, plan: Plan, draft: string, comments: ReviewItem[]) {
   const system = [
@@ -436,6 +453,8 @@ export async function runWriting(jobId: string) {
     const wcfg = await agentConfig(job.project_id, "writer");
     await setStep(jobId, "writer", { status: "running", model: wcfg.model, done: 0, total: plan.cenas.length, error: null });
     const scenes: string[] = [];
+    const openItems: string[] = [];
+    await sql`UPDATE chapter_jobs SET brief = brief || ${sql.json({ emAberto: [] } as never)} WHERE id = ${jobId}`;
     let wcost = 0;
     for (let i = 0; i < plan.cenas.length; i++) {
       await sql`UPDATE chapter_jobs SET step = ${`Escrevendo a cena ${i + 1} de ${plan.cenas.length}: ${plan.cenas[i].titulo}`} WHERE id = ${jobId}`;
@@ -444,7 +463,10 @@ export async function runWriting(jobId: string) {
       const r = await runAgent(wcfg, writerMessages(wcfg, bible, job.brief, plan, i, before), { ...meta, action: "write", maxTokens: Math.min(16000, Math.round(words * 3) + 2500) });
       wcost += r.costUsd;
       await addCost(jobId, r.costUsd);
-      scenes.push(cleanProse(r.text));
+      const so = splitOpen(r.text);
+      scenes.push(cleanProse(so.text));
+      for (const o of so.open) if (!openItems.some((x) => x.toLowerCase() === o.toLowerCase())) openItems.push(`${plan.cenas[i].titulo}: ${o}`);
+      if (so.open.length) await sql`UPDATE chapter_jobs SET brief = brief || ${sql.json({ emAberto: openItems } as never)} WHERE id = ${jobId}`;
       const draft = scenes.join("\n\n* * *\n\n");
       await sql`UPDATE chapter_jobs SET draft = ${draft}, updated_at = now() WHERE id = ${jobId}`;
       await setStep(jobId, "writer", { done: i + 1, model: r.model, costUsd: wcost });
@@ -488,6 +510,21 @@ export async function runWriting(jobId: string) {
         await setStep(jobId, `r:${key}`, { status: "failed", error: (e as Error).message?.slice(0, 300) });
       }
     }));
+    // vocabulário do mundo: palavras banidas e anacronismos no rascunho (sem IA) viram anotações para o Editor-chefe
+    const banned = await activeBanned(job.project_id);
+    const seenTerm = new Set<string>();
+    for (const h of scanBanned(plain, banned)) {
+      const k = `${h.term}|${h.match.toLowerCase()}`;
+      if (seenTerm.has(k)) continue;
+      seenTerm.add(k);
+      const b = banned.find((x) => x.id === h.termId);
+      const anac = b?.category === "anacronismo";
+      const s0 = Math.max(plain.lastIndexOf(".", h.index) + 1, plain.lastIndexOf("\n", h.index) + 1, h.index - 160);
+      const e1 = plain.indexOf(".", h.index + h.match.length);
+      const quote = plain.slice(s0, e1 < 0 ? Math.min(plain.length, h.index + 160) : e1 + 1).trim();
+      items.push({ agent: "vocabulary", agentLabel: "Vocabulário do mundo", severity: h.severity === "bloquear" || anac ? "alta" : "media", quote,
+        message: anac ? `"${h.match}" não existe neste mundo.` : `"${h.match}" está na lista de expressões banidas do livro.`, suggestion: h.hint || null });
+    }
     const sevOrder: Record<string, number> = { alta: 0, media: 1, baixa: 2 };
     items.sort((a, b) => (sevOrder[a.severity] ?? 3) - (sevOrder[b.severity] ?? 3));
     await sql`UPDATE chapter_jobs SET review = ${sql.json(items as never)}, updated_at = now() WHERE id = ${jobId}`;
@@ -507,10 +544,58 @@ export async function runWriting(jobId: string) {
       await setStep(jobId, "chief_editor", { status: "done", model: r.model, costUsd: r.costUsd });
     } else await setStep(jobId, "chief_editor", { status: "skipped" });
 
+    const left = [...new Set(scanBanned(proseToPlain(final), banned).filter((h) => h.severity === "bloquear" || banned.find((x) => x.id === h.termId)?.category === "anacronismo").map((h) => h.match.toLowerCase()))];
+    if (left.length) notes = `${notes ? `${notes}\n` : ""}- ATENÇÃO: a versão final ainda tem palavras que não existem neste mundo ou estão bloqueadas: ${left.map((w) => `"${w}"`).join(", ")}. Troque antes de aprovar, ou use "Reescrever com estas anotações".`;
     await sql`UPDATE chapter_jobs SET final = ${final}, editor_notes = ${notes}, status = 'ready', step = null, error = null, updated_at = now() WHERE id = ${jobId}`;
   } catch (e) {
     await sql`UPDATE chapter_jobs SET progress = (SELECT coalesce(jsonb_agg(CASE WHEN e->>'status' = 'running' THEN e || '{"status":"failed"}'::jsonb ELSE e END ORDER BY ord), '[]'::jsonb) FROM jsonb_array_elements(progress) WITH ORDINALITY AS t(e, ord)) WHERE id = ${jobId}`;
     await fail(jobId, e);
+  }
+}
+
+/** Antes de "Reescrever com estas anotações": separa as anotações que dependem de uma decisão do autor sobre o mundo
+ *  (regra, custo, motivo, costume ou tecnologia que não estão definidos) das que o Escritor resolve sozinho. */
+export function rewriteCheckMessages(cfg: AgentConfig, rules: string, entities: string, items: ReviewItem[], open: string[]) {
+  const system = [
+    "Você é o GUARDIÃO DO MUNDO de um romance em português do Brasil. Os revisores fizeram anotações num capítulo que vai ser reescrito.",
+    "Sua tarefa: achar as anotações que o Escritor NÃO consegue resolver sem inventar um fato do mundo que não está definido nas fichas abaixo — uma regra, um custo ou limite de magia, um motivo de personagem, um costume, uma lei, uma tecnologia, um objeto, uma palavra do mundo. " +
+      "Para cada uma (ou grupo de anotações sobre o mesmo ponto), escreva UMA pergunta curta e concreta ao autor, diga por que ela importa para a cena e sugira 2 ou 3 respostas possíveis coerentes com o que já existe.",
+    "NÃO pergunte o que o Escritor resolve sozinho com técnica (ritmo, clareza, repetição, diálogo, mostrar em vez de contar, posição de personagens na cena). NÃO pergunte o que já está respondido nas fichas. Os itens \"deixados em aberto pelo Escritor\" são, por definição, decisões do autor: transforme cada um em pergunta.",
+    "Em \"onde\", diga em que ficha a resposta deveria ficar (nome exato da ficha, se existir) ou \"bíblia\".",
+    `${JSON_ONLY_TXT} Formato: {"decisoes":[{"anotacoes":[1,4],"pergunta":"…","por_que":"…","opcoes":["…","…"],"onde":"…"}]}. Se nenhuma anotação depende do autor: {"decisoes":[]}.`,
+    authorBlock(cfg),
+  ].filter(Boolean).join("\n\n");
+  const list = items.map((it, i) => `${i + 1}. ${itemLine(it).slice(2)}`).join("\n");
+  const user = [
+    rules && `## Regras do mundo (fichas)\n${rules}`,
+    entities && `## Fichas citadas no capítulo\n${entities}`,
+    `## Anotações dos revisores\n${list || "(nenhuma)"}`,
+    open.length ? `## Deixado em aberto pelo Escritor\n${open.map((o, i) => `E${i + 1}. ${o}`).join("\n")}` : "",
+  ].filter(Boolean).join("\n\n");
+  return [{ role: "system" as const, content: system }, { role: "user" as const, content: user }];
+}
+const JSON_ONLY_TXT = "Responda SOMENTE com um objeto JSON válido, sem texto antes ou depois.";
+
+export async function runRewriteCheck(jobId: string) {
+  const job = await loadJob(jobId);
+  const [row] = await sql`SELECT review, draft FROM chapter_jobs WHERE id = ${jobId}`;
+  const items = (Array.isArray(row?.review) ? row.review : []) as ReviewItem[];
+  const open = (job.brief.emAberto ?? []) as string[];
+  try {
+    const bible = await buildBible(job.project_id, job.book_id, job.after_node_id, `${job.brief.goal}\n${proseToPlain(String(row?.draft ?? "")).slice(0, 20000)}`, job.brief.povTitle);
+    const cfg = await agentConfig(job.project_id, "guardian");
+    const r = await runJsonAgent(cfg, rewriteCheckMessages(cfg, bible.rules, bible.entities.slice(0, 12000), items, open),
+      { projectId: job.project_id, userId: job.user_id ?? undefined, action: "rewrite_check", maxTokens: 5000 });
+    await addCost(jobId, r.costUsd);
+    const out = parseJson<{ decisoes?: any[] }>(r.text);
+    const decisoes: Decisao[] = (out.decisoes ?? []).filter((d) => d?.pergunta).slice(0, 12).map((d) => ({
+      anotacoes: (Array.isArray(d.anotacoes) ? d.anotacoes : []).map(Number).filter((n: number) => Number.isInteger(n) && n > 0 && n <= items.length),
+      pergunta: String(d.pergunta).trim().slice(0, 600), por_que: String(d.por_que ?? "").trim().slice(0, 600),
+      opcoes: (Array.isArray(d.opcoes) ? d.opcoes : []).map((o: unknown) => String(o).trim()).filter(Boolean).slice(0, 4), onde: String(d.onde ?? "bíblia").trim().slice(0, 160),
+    }));
+    await sql`UPDATE chapter_jobs SET brief = brief || ${sql.json({ rewriteCheck: { status: "done", decisoes, at: new Date().toISOString() } } as never)}, updated_at = now() WHERE id = ${jobId}`;
+  } catch (e) {
+    await sql`UPDATE chapter_jobs SET brief = brief || ${sql.json({ rewriteCheck: { status: "failed", error: ((e as Error).message ?? "erro").slice(0, 400) } } as never)}, updated_at = now() WHERE id = ${jobId}`;
   }
 }
 
