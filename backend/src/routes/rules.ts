@@ -1,5 +1,6 @@
 // Regras aprendidas (listar, criar, editar, aprovar, desativar; formular com a IA; aprender com as edições do autor)
 // e a propagação de mudanças (ver o que uma alteração da bíblia afeta e aplicar cada correção).
+import { noOpenHandoff } from "../lib/handoff";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { sql } from "../db/raw";
@@ -87,7 +88,7 @@ export async function rulesRoutes(app: FastifyInstance) {
   app.get("/projects/:pid/impacts", async (req) => {
     const { pid } = req.params as { pid: string };
     await requireProject(req.user.sub, pid);
-    await sql`UPDATE change_impacts SET status = 'failed', error = 'interrompido', updated_at = now() WHERE project_id = ${pid} AND status = 'running' AND created_at < now() - interval '15 minutes'`;
+    await sql`UPDATE change_impacts SET status = 'failed', error = 'interrompido', updated_at = now() WHERE project_id = ${pid} AND status = 'running' AND created_at < now() - interval '15 minutes' AND ${noOpenHandoff(pid)}`;
     return { impacts: await sql`SELECT id, item_key, title, before, after, status, result, cost_usd::float AS cost, error, created_at FROM change_impacts WHERE project_id = ${pid} ORDER BY created_at DESC LIMIT 30` };
   });
 
