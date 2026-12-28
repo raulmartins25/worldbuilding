@@ -143,6 +143,15 @@ export async function chapterRoutes(app: FastifyInstance) {
     const j = await jobOf(req.user.sub, id);
     if (!j.plan) throw httpError(409, "Ainda não há plano.");
     if (!["plan_ready", "failed", "ready"].includes(j.status)) throw httpError(409, "Agora não dá para escrever.");
+    const { comAnotacoes } = z.object({ comAnotacoes: z.boolean().optional() }).parse(req.body ?? {});
+    let rewrite: { scenes: string[]; items: unknown[] } | null = null;
+    if (comAnotacoes) {
+      const [prev] = await sql`SELECT draft, review FROM chapter_jobs WHERE id = ${id}`;
+      const items = Array.isArray(prev?.review) ? (prev.review as unknown[]) : [];
+      if (!prev?.draft || !items.length) throw httpError(409, "Não há rascunho com anotações dos revisores para reaproveitar.");
+      rewrite = { scenes: String(prev.draft).split(/\n\n\* \* \*\n\n/), items: items.slice(0, 80) };
+    }
+    await sql`UPDATE chapter_jobs SET brief = brief || ${sql.json({ rewrite } as never)} WHERE id = ${id}`;
     const reviewers = (j.brief.reviewers as string[]) ?? [];
     const steps = [
       { key: "writer", label: "Escritor", status: "pending" },
