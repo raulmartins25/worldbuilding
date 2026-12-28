@@ -85,13 +85,15 @@ function EntityCard({ e, x, y, onOpen, onEnter, onLeave }: { e: NameEntry; x: nu
 
 export function NodeEditor({
   node, trail, projectId, matcher, nameIndex, focus, onToggleFocus, onSaved, onCited, onOpenEntry,
-  reviewComments, activeComment, onCommentClick, apiRef,
+  reviewComments, activeComment, onCommentClick, apiRef, onAddNote,
 }: {
   node: MNodeFull; trail: string[]; projectId: string; matcher: Matcher; nameIndex: Map<string, NameEntry>;
   focus: boolean; onToggleFocus: () => void;
   onSaved: (n: MNode) => void; onCited: (counts: Map<string, number>, text: string) => void; onOpenEntry: (id: string) => void;
   reviewComments?: ReviewComment[]; activeComment?: string | null; onCommentClick?: (id: string) => void;
   apiRef?: React.MutableRefObject<EditorApi | null>;
+  /** "Nota para a IA" no trecho selecionado; devolve se deu certo */
+  onAddNote?: (quote: string, note: string, analyze: boolean) => Promise<boolean>;
 }) {
   const [title, setTitle] = useState(node.title);
   const [status, setStatus] = useState<MStatus>(node.status);
@@ -156,6 +158,16 @@ export function NodeEditor({
     return () => window.removeEventListener("mousedown", h);
   }, [aiMenu]);
   const runAi = (a: Parameters<typeof ai.start>[0], instruction?: string) => { setAiMenu(false); ai.start(a, instruction); };
+  // nota para a IA no trecho selecionado: salva o texto antes (a análise lê o texto guardado) e desfaz a seleção
+  const addNote = onAddNote && editor ? async (note: string, analyze: boolean) => {
+    const { from, to, empty } = editor.state.selection;
+    const quote = empty ? "" : editor.state.doc.textBetween(from, to, " ").trim();
+    if (quote.length < 2) return false;
+    await flushRef.current();
+    const ok = await onAddNote(quote, note, analyze);
+    if (ok && !editor.isDestroyed) { setAiMenu(false); editor.commands.setTextSelection(to); }
+    return ok;
+  } : undefined;
 
   const scheduleCite = useCallback((ed: Editor) => {
     if (citeTimer.current) window.clearTimeout(citeTimer.current);
@@ -308,7 +320,7 @@ export function NodeEditor({
               </button>
               {aiMenu && (
                 <div className="ai-tool-pop" style={{ "--ai-pop-top": `${aiPopTop}px` } as React.CSSProperties}>
-                  <AiActions hasSelection={!editor.state.selection.empty} onRun={runAi} />
+                  <AiActions hasSelection={!editor.state.selection.empty} onRun={runAi} onNote={addNote} />
                 </div>
               )}
             </div>
@@ -325,7 +337,7 @@ export function NodeEditor({
               const { from, to, empty } = state.selection;
               return ed.isEditable && !empty && !aiBusy.current && !aiMenuOpen.current && state.doc.textBetween(from, to, " ").trim().length > 1;
             }}>
-            <AiActions hasSelection compact onRun={runAi} />
+            <AiActions hasSelection compact onRun={runAi} onNote={addNote} />
           </BubbleMenu>
         )}
       </div>
