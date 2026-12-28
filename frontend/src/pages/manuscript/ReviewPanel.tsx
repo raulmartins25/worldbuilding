@@ -2,12 +2,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   IconCheck, IconX, IconLoader2, IconAlertTriangle, IconPlayerPlay, IconChevronDown, IconChevronRight, IconWand,
-  IconRotateClockwise, IconCircleDashed,
+  IconRotateClockwise, IconCircleDashed, IconNote, IconSparkles, IconTrash, IconPencil,
 } from "@tabler/icons-react";
 import { api } from "../../lib/api";
 import { fmt } from "../../lib/manuscript";
 import { AGENT_META, SEVERITY_LABEL, type ReviewComment } from "../../lib/review";
 import type { ReviewState } from "./useReview";
+import { NOTE_PREFIX, noteMarks, type MNote, type NotesState } from "./useNotes";
 
 interface Estimate {
   words: number; hasText: boolean; children: number;
@@ -22,10 +23,69 @@ export interface EditorApi {
 const usd = (v: number | null | undefined) => (v == null ? "?" : `US$ ${v < 0.01 && v > 0 ? v.toFixed(3).replace(".", ",") : v.toFixed(2).replace(".", ",")}`);
 const PICK_KEY = "loregrid:reviewAgents";
 
+/** Notas do autor para a IA: lista, editar/apagar e o botão "Analisar com IA". */
+function NotesBox({ notes, running, activeId, onActivate, editorApi }: {
+  notes: NotesState; running: boolean; activeId: string | null; onActivate: (id: string | null) => void;
+  editorApi: React.MutableRefObject<EditorApi | null>;
+}) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const fresh = notes.notes.filter((n) => n.status === "open");
+  const busy = running || notes.analyzing;
+  const focus = (n: MNote) => { onActivate(`${NOTE_PREFIX}${n.id}`); editorApi.current?.focusComment(noteMarks([n])[0]); };
+  async function analyze(ids?: string[]) { await editorApi.current?.flush(); await notes.analyze(ids); }
+  return (
+    <div className="nt-box">
+      <div className="nt-head">
+        <IconNote size={16} /> <b>Notas para a IA</b>
+        {notes.notes.length > 0 && <span className="muted">{notes.notes.length}</span>}
+      </div>
+      {notes.error && <div className="rv-err small"><IconAlertTriangle size={14} /> {notes.error}</div>}
+      {notes.notes.length === 0 ? (
+        <p className="muted rv-small">Selecione um trecho no texto e escolha <b>Nota para a IA</b>: diga o que incomoda ou o que você quer ali. A IA analisa no contexto do livro e propõe soluções prontas para aplicar.</p>
+      ) : (
+        <div className="nt-list">
+          {notes.notes.map((n) => {
+            const active = activeId === `${NOTE_PREFIX}${n.id}`;
+            return (
+              <div key={n.id} data-cid={`${NOTE_PREFIX}${n.id}`} className={`nt-item${active ? " active" : ""}`} onClick={() => focus(n)}>
+                <div className="rv-quote">“{n.quote.length > 160 ? `${n.quote.slice(0, 160)}…` : n.quote}”</div>
+                {editing === n.id ? (
+                  <div className="nt-edit" onClick={(e) => e.stopPropagation()}>
+                    <textarea autoFocus rows={3} value={draft} maxLength={2000} onChange={(e) => setDraft(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Escape") setEditing(null); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { void notes.update(n.id, { note: draft.trim(), status: "open" }); setEditing(null); } }} />
+                    <div className="rv-actions">
+                      <button className="rv-btn primary" disabled={!draft.trim()} onClick={() => { void notes.update(n.id, { note: draft.trim(), status: "open" }); setEditing(null); }}>Salvar</button>
+                      <button className="rv-btn" onClick={() => setEditing(null)}>Cancelar</button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="nt-note">{n.note}</div>
+                )}
+                <div className="rv-actions" onClick={(e) => e.stopPropagation()}>
+                  <span className={`nt-status ${n.status}`}>{n.status === "open" ? "nova" : "analisada · veja as propostas abaixo"}</span>
+                  <span className="grow" />
+                  <button className="rv-btn" disabled={busy} onClick={() => void analyze([n.id])} title={n.status === "open" ? "Analisar só esta nota" : "Analisar de novo"}><IconSparkles size={13} /></button>
+                  <button className="rv-btn" onClick={() => { setEditing(n.id); setDraft(n.note); }} title="Editar a nota"><IconPencil size={13} /></button>
+                  <button className="rv-btn" onClick={() => void notes.remove(n.id)} title="Apagar a nota"><IconTrash size={13} /></button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <button className="primary nt-analyze" disabled={!fresh.length || busy} onClick={() => void analyze()}>
+        {busy ? <IconLoader2 size={15} className="spin" /> : <IconSparkles size={15} />}
+        {busy ? "Analisando…" : fresh.length ? `Analisar com IA (${fresh.length} ${fresh.length === 1 ? "nota" : "notas"})` : "Analisar com IA"}
+      </button>
+    </div>
+  );
+}
+
 export function ReviewPanel({
-  nodeId, review, activeId, onActivate, editorApi,
+  nodeId, review, notes, activeId, onActivate, editorApi,
 }: {
-  nodeId: string; review: ReviewState; activeId: string | null; onActivate: (id: string | null) => void;
+  nodeId: string; review: ReviewState; notes: NotesState; activeId: string | null; onActivate: (id: string | null) => void;
   editorApi: React.MutableRefObject<EditorApi | null>;
 }) {
   const { run, comments } = review;
@@ -92,7 +152,8 @@ export function ReviewPanel({
     if (!c.suggestion) return;
     const ok = editorApi.current?.replaceComment(c, c.suggestion);
     if (!ok) { setNotFound(c.id); return; }
-    void review.setStatus(c.id, "applied");
+    // proposta de uma nota: o servidor resolve a nota e tira as outras propostas dela → recarrega as duas listas
+    void review.setStatus(c.id, "applied").then(() => { if (c.noteId) { void review.reload(); void notes.reload(); } });
   }
 
   const setup = (
@@ -127,6 +188,7 @@ export function ReviewPanel({
   return (
     <div className="rv-panel" ref={listRef}>
       {review.error && <div className="rv-err"><IconAlertTriangle size={15} /> {review.error}</div>}
+      <NotesBox notes={notes} running={running} activeId={activeId} onActivate={onActivate} editorApi={editorApi} />
 
       {!run && review.loaded && (
         <>
@@ -150,7 +212,9 @@ export function ReviewPanel({
               );
             })}
           </div>}
-          {running && <p className="muted rv-small">Revisando… os comentários aparecem conforme cada revisor termina. Pode continuar escrevendo em outro capítulo.</p>}
+          {running && <p className="muted rv-small">{run.agents.some((a) => a.key === "notes")
+            ? "Analisando as suas notas… as propostas aparecem aqui em seguida. Pode continuar escrevendo."
+            : "Revisando… os comentários aparecem conforme cada revisor termina. Pode continuar escrevendo em outro capítulo."}</p>}
           {run.agents.some((a) => a.status === "failed") && !running && (
             <div className="rv-err small"><IconAlertTriangle size={14} /> {run.agents.filter((a) => a.status === "failed").map((a) => `${AGENT_META[a.key]?.label ?? a.key}: ${a.error ?? "falhou"}`).join(" · ")}</div>
           )}
@@ -171,7 +235,7 @@ export function ReviewPanel({
             </div>
           )}
           {!running && comments.length > 0 && openCount === 0 && !showClosed && <p className="muted rv-small">Tudo tratado. 🎉</p>}
-          {!running && run.status === "done" && comments.length === 0 && <p className="muted rv-small">Nenhum revisor encontrou problema relevante.</p>}
+          {!running && run.status === "done" && comments.length === 0 && <p className="muted rv-small">{run.agents.some((a) => a.key === "notes") ? "A análise não trouxe propostas." : "Nenhum revisor encontrou problema relevante."}</p>}
 
           <div className="rv-list">
             {visible.map((c) => {
@@ -212,7 +276,7 @@ export function ReviewPanel({
                 <label className="rv-small muted"><input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} /> mostrar os já tratados</label>
               )}
               <div className="muted rv-small">
-                Revisão de {new Date(run.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} · custo {usd(run.costUsd)}
+                {run.agents.some((a) => a.key === "notes") ? "Análise" : "Revisão"} de {new Date(run.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} · custo {usd(run.costUsd)}
               </div>
               <button className="rv-new" onClick={() => setSetupOpen((v) => !v)}>
                 {setupOpen ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />} Nova revisão
