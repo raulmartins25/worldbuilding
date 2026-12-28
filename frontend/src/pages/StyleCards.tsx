@@ -1,6 +1,6 @@
 // Página Agentes: palavras banidas (checadas no editor, sem IA) e trechos-modelo (exemplos que a IA imita).
 import { useCallback, useEffect, useState } from "react";
-import { IconBan, IconQuote, IconPlus, IconTrash, IconX, IconCheck } from "@tabler/icons-react";
+import { IconBan, IconQuote, IconPlus, IconTrash, IconX, IconCheck, IconWorld, IconWand, IconLoader2 } from "@tabler/icons-react";
 import { api } from "../lib/api";
 
 export interface BannedTerm { id: string; term: string; isRegex: boolean; category: string; hint: string; severity: "avisar" | "bloquear"; active: boolean; }
@@ -17,7 +17,7 @@ export function BannedCard({ projectId }: { projectId: string }) {
   const [terms, setTerms] = useState<BannedTerm[]>([]);
   const [term, setTerm] = useState(""); const [hint, setHint] = useState(""); const [isRegex, setIsRegex] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const load = useCallback(async () => { const r = await api.get<{ terms: BannedTerm[] }>(`/projects/${projectId}/banned`); setTerms(r.terms); }, [projectId]);
+  const load = useCallback(async () => { const r = await api.get<{ terms: BannedTerm[] }>(`/projects/${projectId}/banned`); setTerms(r.terms.filter((t) => t.category !== "anacronismo")); }, [projectId]);
   useEffect(() => { void load().catch((e) => setErr(msg(e))); }, [load]);
 
   async function add() {
@@ -56,6 +56,89 @@ export function BannedCard({ projectId }: { projectId: string }) {
         <input value={hint} placeholder="o que fazer no lugar (opcional)" onChange={(e) => setHint(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void add(); }} />
         <label className="sc-regex"><input type="checkbox" checked={isRegex} onChange={(e) => setIsRegex(e.target.checked)} /> padrão</label>
         <button className="primary" disabled={term.trim().length < 2} onClick={() => void add()}>Banir</button>
+      </div>
+      {err && <div className="vt-err">{err}</div>}
+    </section>
+  );
+}
+
+interface Suggestion { termo: string; troca: string; motivo: string; on: boolean; }
+
+/** Vocabulário do mundo: palavras e coisas que não existem neste mundo (anacronismos), com a troca certa. */
+export function WorldVocabCard({ projectId }: { projectId: string }) {
+  const [terms, setTerms] = useState<BannedTerm[]>([]);
+  const [term, setTerm] = useState(""); const [hint, setHint] = useState("");
+  const [sug, setSug] = useState<Suggestion[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [foco, setFoco] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const load = useCallback(async () => { const r = await api.get<{ terms: BannedTerm[] }>(`/projects/${projectId}/banned`); setTerms(r.terms.filter((t) => t.category === "anacronismo")); }, [projectId]);
+  useEffect(() => { void load().catch((e) => setErr(msg(e))); }, [load]);
+  async function add() {
+    if (term.trim().length < 2) return;
+    setErr(null);
+    try { await api.post(`/projects/${projectId}/banned`, { term: term.trim(), hint: hint.trim() ? `use: ${hint.trim().replace(/^use:\s*/i, "")}` : "", category: "anacronismo", severity: "bloquear" }); setTerm(""); setHint(""); await load(); }
+    catch (e) { setErr(msg(e)); }
+  }
+  async function suggest() {
+    setBusy(true); setErr(null);
+    try { const r = await api.post<{ palavras: Omit<Suggestion, "on">[] }>(`/projects/${projectId}/banned/suggest`, { foco: foco.trim() || undefined }); setSug(r.palavras.map((p) => ({ ...p, on: true }))); }
+    catch (e) { setErr(msg(e)); }
+    finally { setBusy(false); }
+  }
+  async function addPicked() {
+    if (!sug) return;
+    const items = sug.filter((s) => s.on).map((s) => ({ term: s.termo, hint: s.troca ? `use: ${s.troca}` : "", category: "anacronismo", severity: "bloquear" }));
+    if (!items.length) { setSug(null); return; }
+    setBusy(true);
+    try { await api.post(`/projects/${projectId}/banned`, { items }); setSug(null); await load(); }
+    catch (e) { setErr(msg(e)); }
+    finally { setBusy(false); }
+  }
+  const remove = async (t: BannedTerm) => { setTerms((l) => l.filter((x) => x.id !== t.id)); await api.del(`/banned/${t.id}`).catch((e) => setErr(msg(e))); };
+  const toggle = async (t: BannedTerm) => { setTerms((l) => l.map((x) => (x.id === t.id ? { ...x, active: !x.active } : x))); await api.put(`/banned/${t.id}`, { active: !t.active }).catch((e) => setErr(msg(e))); };
+  return (
+    <section className="agents-guide sc-card">
+      <h3><IconWorld size={17} /> Vocabulário do mundo</h3>
+      <p className="muted sc-intro">Palavras e coisas que não existem neste mundo (“carro”, “minuto”, “relógio”…) e o que usar no lugar. O Escritor e o Editor-chefe recebem a lista, o capítulo novo é conferido automaticamente antes da versão final, e o editor do Manuscrito sublinha cada ocorrência. Vale também para o plural.</p>
+      {!sug && (
+        <div className="sc-add">
+          <input value={foco} placeholder="foco opcional da sugestão, ex.: medidas de tempo, transporte, religião" onChange={(e) => setFoco(e.target.value)} />
+          <button disabled={busy} onClick={() => void suggest()}>{busy ? <><IconLoader2 size={14} className="spin" /> Pensando…</> : <><IconWand size={14} /> Sugerir com IA</>}</button>
+        </div>
+      )}
+      {sug && (
+        <div className="sv-sug">
+          <div className="sv-sug-head"><b>{sug.length} sugestões</b> <span className="muted">desmarque o que existe no seu mundo</span>
+            <span className="grow" /><button onClick={() => setSug(sug.map((s) => ({ ...s, on: !sug.every((x) => x.on) })))}>{sug.every((x) => x.on) ? "Desmarcar todas" : "Marcar todas"}</button></div>
+          {sug.length === 0 && <p className="muted">Nada novo para sugerir.</p>}
+          <div className="sv-sug-list">
+            {sug.map((s, i) => (
+              <label key={i} className={`sv-sug-row${s.on ? "" : " off"}`}>
+                <input type="checkbox" checked={s.on} onChange={() => setSug(sug.map((x, j) => (j === i ? { ...x, on: !x.on } : x)))} />
+                <span><b>{s.termo}</b>{s.troca && <> → <span>{s.troca}</span></>}{s.motivo && <small className="muted"> · {s.motivo}</small>}</span>
+              </label>
+            ))}
+          </div>
+          <div className="sv-sug-foot">
+            <button className="primary" disabled={busy || !sug.some((s) => s.on)} onClick={() => void addPicked()}><IconCheck size={14} /> Adicionar {sug.filter((s) => s.on).length} ao vocabulário</button>
+            <button onClick={() => setSug(null)}>Cancelar</button>
+          </div>
+        </div>
+      )}
+      <div className="sc-list">
+        {terms.map((t) => (
+          <div key={t.id} className={`sc-row${t.active ? "" : " off"}`}>
+            <div className="grow"><b>“{t.term}”</b>{t.hint && <span className="muted sc-hint"> → {t.hint.replace(/^use:\s*/i, "")}</span>}</div>
+            <button className="cm-ico" title={t.active ? "Desligar" : "Ligar"} onClick={() => void toggle(t)}>{t.active ? <IconCheck size={15} /> : <IconX size={15} />}</button>
+            <button className="cm-ico" title="Apagar" onClick={() => void remove(t)}><IconTrash size={14} /></button>
+          </div>
+        ))}
+      </div>
+      <div className="sc-add">
+        <input value={term} placeholder="palavra que não existe, ex.: carro" onChange={(e) => setTerm(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void add(); }} />
+        <input value={hint} placeholder="o que usar no lugar, ex.: carroça" onChange={(e) => setHint(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void add(); }} />
+        <button className="primary" disabled={term.trim().length < 2} onClick={() => void add()}>Adicionar</button>
       </div>
       {err && <div className="vt-err">{err}</div>}
     </section>
