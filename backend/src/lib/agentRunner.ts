@@ -1,5 +1,6 @@
 // Motor comum dos agentes: lê a configuração do agente no mundo (modelo, criatividade, instruções),
 // junta o Guia de Estilo, chama o modelo (com o reserva se o principal falhar) e registra uso e custo.
+import { providerFor, viaChat } from "./handoff";
 import { sql } from "../db/raw";
 import { AGENT_BY_KEY, MODELS } from "./agents";
 import { chatCall, type ChatMsg } from "./openai";
@@ -58,9 +59,22 @@ export function authorBlock(cfg: AgentConfig) {
 export async function runAgent(
   cfg: AgentConfig,
   messages: ChatMsg[],
-  meta: { projectId: string; userId?: string; action?: string; maxTokens?: number },
+  meta: { projectId: string; userId?: string; action?: string; maxTokens?: number; json?: boolean },
 ): Promise<AgentRun> {
   if (!cfg.enabled) throw httpError(400, "agent_disabled");
+  if ((await providerFor(meta.projectId)) === "claude_chat") {
+    const t0 = Date.now();
+    try {
+      const text = await viaChat({ projectId: meta.projectId, userId: meta.userId, agentKey: cfg.key, action: meta.action }, messages, { maxTokens: meta.maxTokens, json: meta.json });
+      if (!text.trim()) throw httpError(422, "O Claude entregou uma resposta vazia. Clique em Tentar de novo.");
+      const ms = Date.now() - t0;
+      await logRun(meta, cfg.key, "claude-chat", 0, 0, 0, true, ms);
+      return { text, model: "claude-chat", usedFallback: false, tokensIn: 0, tokensOut: 0, costUsd: 0, ms };
+    } catch (e) {
+      await logRun(meta, cfg.key, "claude-chat", 0, 0, 0, false, Date.now() - t0, (e as Error).message);
+      throw e;
+    }
+  }
   const tries = [cfg.model, ...(cfg.fallback && cfg.fallback !== cfg.model ? [cfg.fallback] : [])];
   let lastErr: unknown = null;
   let waits = 0;
