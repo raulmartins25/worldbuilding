@@ -1,3 +1,4 @@
+import { voicesFor, voiceLines } from "./voice";
 // Contexto do mundo para os agentes de escrita: quais fichas aparecem num trecho e o que se sabe delas,
 // e onde a cena está no livro (ponto de vista, lugar, quando, resumo, capítulo anterior).
 import { sql } from "../db/raw";
@@ -58,6 +59,7 @@ export async function entityBrief(projectId: string, ids: string[], maxChars = 9
     FROM relationships r JOIN entries s ON s.id = r.source_id JOIN entries t ON t.id = r.target_id
     WHERE r.project_id = ${projectId} AND (r.source_id = ANY(${ids}::uuid[]) OR r.target_id = ANY(${ids}::uuid[]))
     LIMIT 200`;
+  const voices = await voicesFor(es.filter((e) => e.type === "character").map((e) => e.id));
   const order = new Map(ids.map((id, i) => [id, i]));
   es.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
   const out: string[] = [];
@@ -72,6 +74,8 @@ export async function entityBrief(projectId: string, ids: string[], maxChars = 9
     if (at.length) lines.push(at.map((a) => `${a.key}: ${a.value ?? ""}${a.unit ? ` ${a.unit}` : ""}`).join(" · "));
     const rs = rels.filter((r) => r.source_id === e.id || r.target_id === e.id).slice(0, 8);
     if (rs.length) lines.push("Relações: " + rs.map((r) => `${r.s_title} —${r.label || r.type}→ ${r.t_title}`).join("; "));
+    const v = voices.get(e.id);
+    if (v) lines.push(...voiceLines(v));
     const block = lines.join("\n");
     if (used + block.length > maxChars) break;
     out.push(block); used += block.length;
