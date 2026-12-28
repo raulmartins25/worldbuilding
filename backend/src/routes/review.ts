@@ -1,5 +1,6 @@
 // Sala de Revisão: estimativa de custo, rodar os revisores num capítulo/cena (em segundo plano),
 // acompanhar o andamento e marcar cada comentário como aplicado, ignorado ou feito.
+import { noOpenHandoffCol } from "../lib/handoff";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { sql } from "../db/raw";
@@ -38,7 +39,7 @@ async function expireStale(nodeId: string) {
       agents = (SELECT coalesce(jsonb_agg(CASE WHEN a->>'status' IN ('pending','running')
                  THEN a || '{"status":"failed","error":"interrompido (o servidor reiniciou)"}'::jsonb ELSE a END), '[]'::jsonb)
                 FROM jsonb_array_elements(agents) a)
-    WHERE node_id = ${nodeId} AND status = 'running' AND created_at < now() - make_interval(mins => ${STALE_MIN})`;
+    WHERE node_id = ${nodeId} AND status = 'running' AND created_at < now() - make_interval(mins => ${STALE_MIN}) AND ${noOpenHandoffCol("review_runs.project_id")}`;
 }
 
 async function setAgent(runId: string, i: number, patch: Record<string, unknown>) {
