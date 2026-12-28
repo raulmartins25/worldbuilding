@@ -125,3 +125,38 @@
 }
 
 .rt-change { display: flex; flex-direction: column; gap: 4px; }
+
+/* Entrega 2: forma do capítulo e dramaturgia da cena */
+.rt-chform { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 3px; font-size: 11.5px; color: var(--muted); align-items: center; }
+.rt-temp { display: inline-flex; align-items: center; gap: 2px; font-weight: 600; }
+.rt-temp i { width: 6px; height: 10px; border-radius: 2px; background: var(--border); display: inline-block; }
+.rt-temp.t-1 i.on { background: #60a5fa; } .rt-temp.t-2 i.on { background: #34d399; } .rt-temp.t-3 i.on { background: #fbbf24; }
+.rt-temp.t-4 i.on { background: #f97316; } .rt-temp.t-5 i.on { background: #ef4444; }
+.rt-temp-pick { display: flex; align-items: center; gap: 4px; }
+.rt-temp-pick button { width: 32px; height: 32px; padding: 0; border-radius: 8px; font-weight: 700; }
+.rt-temp-pick button.on.t-1 { background: #60a5fa; color: #fff; } .rt-temp-pick button.on.t-2 { background: #34d399; color: #fff; }
+.rt-temp-pick button.on.t-3 { background: #fbbf24; color: #3b2a00; } .rt-temp-pick button.on.t-4 { background: #f97316; color: #fff; }
+.rt-temp-pick button.on.t-5 { background: #ef4444; color: #fff; }
+.rt-tempcurve { border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; background: var(--panel); }
+.rt-tempcurve svg { width: 100%; height: 70px; display: block; }
+.rt-tc-grid { stroke: var(--border); stroke-dasharray: 3 4; }
+.rt-tc-dot { stroke: var(--panel); stroke-width: 2; }
+.rt-tc-dot.t-1 { fill: #60a5fa; } .rt-tc-dot.t-2 { fill: #34d399; } .rt-tc-dot.t-3 { fill: #fbbf24; } .rt-tc-dot.t-4 { fill: #f97316; } .rt-tc-dot.t-5 { fill: #ef4444; }
+.rt-desf.d-sim { background: color-mix(in srgb, var(--success) 14%, var(--panel)); color: color-mix(in srgb, var(--success) 75%, var(--text)); }
+.rt-desf.d-sim_mas { background: color-mix(in srgb, #f59e0b 16%, var(--panel)); color: #92400e; }
+.rt-desf.d-nao { background: color-mix(in srgb, #ef4444 12%, var(--panel)); color: #b91c1c; }
+.rt-desf.d-nao_e { background: color-mix(in srgb, #ef4444 20%, var(--panel)); color: #991b1b; }
+.rt-shift { font-size: 11px; color: var(--muted); white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.rt-beats { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; }
+.rt-sub, .rt-sens { font-size: 12px; color: var(--muted); }
+.rt-sub i, .rt-sens i { font-style: normal; font-weight: 600; }
+.rt-beat-e { display: grid; grid-template-columns: 22px 1.3fr 1fr 1fr auto; gap: 4px; align-items: start; }
+.rt-beat-e textarea { font-size: 12.5px; }
+.rt-beat-tools { display: flex; flex-direction: column; gap: 2px; }
+.rt-beat-tools button { padding: 3px 5px; }
+.rt-add { align-self: flex-start; }
+@media (max-width: 760px) {
+  .rt-beat-e { grid-template-columns: 22px 1fr auto; }
+  .rt-beat-e textarea:nth-of-type(n+2) { grid-column: 2; }
+  .rt-shift { display: none; }
+}
