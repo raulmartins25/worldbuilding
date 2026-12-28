@@ -30,7 +30,7 @@ async function nodeOf(userId: string, nodeId: string) {
 }
 
 const RUN_COLS = sql`id, status, agents, word_count AS "wordCount", cost_usd::float AS "costUsd", created_at AS "createdAt", finished_at AS "finishedAt"`;
-const COMMENT_COLS = sql`id, run_id AS "runId", agent_key AS "agent", severity, category, quote, message, suggestion, anchored, position, status`;
+const COMMENT_COLS = sql`id, run_id AS "runId", agent_key AS "agent", severity, category, quote, message, suggestion, anchored, position, status, note_id AS "noteId"`;
 
 async function expireStale(nodeId: string) {
   await sql`
@@ -98,7 +98,7 @@ export async function reviewRoutes(app: FastifyInstance) {
     if (!run) return { run: null, comments: [] };
     // comentários de mudança na bíblia ficam visíveis até serem tratados, mesmo depois de rodadas novas
     const comments = await sql`SELECT ${COMMENT_COLS} FROM review_comments WHERE run_id = ${run.id}
-      OR (node_id = ${id} AND category = 'mudança na bíblia' AND status = 'open') ORDER BY position, agent_key`;
+      OR (node_id = ${id} AND status = 'open' AND (category = 'mudança na bíblia' OR agent_key = 'notes')) ORDER BY position, agent_key`;
     return { run, comments };
   });
 
@@ -150,8 +150,13 @@ export async function reviewRoutes(app: FastifyInstance) {
     const [c] = await sql`
       UPDATE review_comments rc SET status = ${b.status}, updated_at = now()
       FROM projects p WHERE rc.id = ${id} AND p.id = rc.project_id AND p.user_id = ${req.user.sub}
-      RETURNING rc.id`;
+      RETURNING rc.id, rc.note_id`;
     if (!c) throw httpError(404, "comment_not_found");
+    // aplicou uma proposta de nota: a nota está resolvida e as outras propostas dela saem da lista
+    if (b.status === "applied" && c.note_id) {
+      await sql`UPDATE manuscript_notes SET status = 'resolved', updated_at = now() WHERE id = ${c.note_id}`;
+      await sql`UPDATE review_comments SET status = 'dismissed', updated_at = now() WHERE note_id = ${c.note_id} AND id <> ${id} AND status = 'open'`;
+    }
     return { ok: true };
   });
 }
