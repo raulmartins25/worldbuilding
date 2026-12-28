@@ -18,8 +18,10 @@ interface ArcBeat { chave: string; nome: string; pct: number; resumo: string; ca
 interface Present { nome: string; fisico?: string; emocional?: string; sabe?: string; nao_sabe?: string; quer?: string; esconde?: string; itens?: string; }
 type Brief = Record<string, unknown> & { presentes?: Present[] };
 interface Scene { id: string; number: number; title: string; status: string; brief: Brief; }
+interface Batida { acao: string; subtexto?: string; sentidos?: string; }
 interface Chapter {
   id: string; number: number; title: string; pov: string; summary: string; change_end: string; beat: string; story_date: string; target_words: number | null;
+  zoom: string; tension: number | null;
   status: string; notes: string; node_id: string | null; job_id: string | null; job_status: string | null; scenes: Scene[];
 }
 interface State { id: string; name: string; chapter_number: number; location: string; physical: string; emotional: string; power: string; items: string; knows: string; source: string; }
@@ -162,18 +164,31 @@ function ArcTab({ o, busy, checks, onJob, onAct, base }: { o: Outline; busy: boo
 }
 
 // ───────────── Capítulos e cenas ─────────────
-const FIELDS: [string, string, "text" | "list"][] = [
-  ["pov", "Ponto de vista", "text"], ["local", "Local", "text"], ["quando", "Quando", "text"], ["tempo_desde_anterior", "Tempo desde a cena anterior", "text"],
-  ["objetivo", "Objetivo", "text"], ["obstaculo", "Obstáculo", "text"], ["em_jogo", "O que está em jogo", "text"], ["virada", "Virada", "text"], ["resultado", "Resultado", "text"],
-  ["saida", "Como cada um sai", "text"], ["gancho", "Gancho", "text"], ["batidas", "Batidas", "list"],
+const DESFECHO: Record<string, [string, string]> = {
+  sim: ["Sim", "Consegue o que queria"], sim_mas: ["Sim, mas…", "Consegue, com um custo ou uma complicação"],
+  nao: ["Não", "Falha"], nao_e: ["Não, e…", "Falha e ainda piora"],
+};
+const ZOOM: Record<string, [string, string]> = {
+  panoramico: ["Panorâmico", "Resume tempo e cobre muito chão"], equilibrado: ["Equilibrado", "Mistura cena e resumo"], close: ["Close", "Quase tempo real, muito detalhe"],
+};
+const TEMP = ["", "Calmaria", "Morna", "Tensa", "Quente", "Clímax"];
+/** Batidas: o formato antigo era uma lista de frases. */
+const beats = (v: unknown): Batida[] => (Array.isArray(v) ? v.map((x) => (typeof x === "string" ? { acao: x } : (x as Batida))).filter((x) => x && x.acao !== undefined) : []);
+const FIELDS: [string, string, "text" | "list" | "desfecho" | "beats"][] = [
+  ["pov", "Ponto de vista", "text"], ["local", "Local", "text"], ["quando", "Quando", "text"], ["hora", "Hora do dia", "text"], ["clima", "Clima e luz", "text"],
+  ["sentidos", "Sentidos (som, cheiro, toque, gosto)", "text"], ["tempo_desde_anterior", "Tempo desde a cena anterior", "text"],
+  ["objetivo", "Objetivo", "text"], ["obstaculo", "Obstáculo", "text"], ["em_jogo", "O que está em jogo", "text"], ["virada", "Virada", "text"],
+  ["desfecho", "Tipo de desfecho", "desfecho"], ["resultado", "Resultado", "text"],
+  ["valor", "Valor que muda", "text"], ["valor_inicio", "Carga ao entrar", "text"], ["valor_fim", "Carga ao sair", "text"],
+  ["saida", "Como cada um sai", "text"], ["gancho", "Gancho", "text"], ["batidas", "Batidas", "beats"],
   ["momento", "Momento da estrutura", "text"], ["subtrama", "Subtrama", "text"], ["tema", "Tema", "text"], ["pistas", "Pistas a plantar", "list"], ["pagamentos", "Promessas a pagar", "list"],
   ["revela", "O leitor descobre", "text"], ["nao_revelar", "NÃO revelar ainda", "text"],
   ["regras_mundo", "Regras do mundo", "text"], ["termos", "Termos do glossário", "text"], ["tratamento", "Títulos e tratamento", "text"],
   ["palavras", "Palavras", "text"], ["ritmo", "Ritmo", "text"], ["proporcao", "Proporção", "text"], ["estilo", "Regras de estilo", "text"], ["limites", "Limites de conteúdo", "text"], ["ajustes", "Ajustes marcados", "list"],
 ];
 const GROUPS: [string, string[]][] = [
-  ["Onde e quando", ["pov", "local", "quando", "tempo_desde_anterior"]],
-  ["Dramaturgia", ["objetivo", "obstaculo", "em_jogo", "virada", "resultado", "saida", "gancho", "batidas"]],
+  ["Onde e quando", ["pov", "local", "quando", "hora", "clima", "sentidos", "tempo_desde_anterior"]],
+  ["Dramaturgia", ["objetivo", "obstaculo", "em_jogo", "virada", "desfecho", "resultado", "valor", "valor_inicio", "valor_fim", "saida", "gancho", "batidas"]],
   ["Função na trama", ["momento", "subtrama", "tema", "pistas", "pagamentos", "revela", "nao_revelar"]],
   ["Regras do mundo", ["regras_mundo", "termos", "tratamento"]],
   ["Forma", ["palavras", "ritmo", "proporcao", "estilo", "limites", "ajustes"]],
@@ -188,16 +203,29 @@ function SceneCard({ s, base, onAct, locked }: { s: Scene; base: string; onAct: 
   useEffect(() => { if (!edit) { setB(s.brief); setTitle(s.title); } }, [s, edit]);
   const label = Object.fromEntries(FIELDS.map(([k, l]) => [k, l]));
   const kind = Object.fromEntries(FIELDS.map(([k, , t]) => [k, t]));
-  const val = (k: string) => { const v = b[k]; return Array.isArray(v) ? (v as string[]).join("\n") : v == null ? "" : String(v); };
+  const val = (k: string) => { const v = b[k]; if (k === "valor") return b.valor || b.valor_inicio || b.valor_fim ? "x" : ""; if (kind[k] === "beats") return beats(v).length ? "x" : ""; return Array.isArray(v) ? (v as string[]).join("\n") : v == null ? "" : String(v); };
   const set = (k: string, v: string) => setB({ ...b, [k]: kind[k] === "list" ? v.split("\n").map((x) => x.trim()).filter(Boolean) : k === "palavras" ? Number(v) || 0 : v });
   const pres = (b.presentes ?? []) as Present[];
   const adj = (b.ajustes as string[] | undefined)?.length;
+  const bts = beats(b.batidas);
+  const setBeat = (i: number, patch: Partial<Batida>) => setB({ ...b, batidas: bts.map((x, k) => (k === i ? { ...x, ...patch } : x)) });
+  const desf = DESFECHO[String(b.desfecho ?? "")];
+  const shift = b.valor || b.valor_inicio || b.valor_fim ? `${b.valor || "valor"}: ${b.valor_inicio || "?"} → ${b.valor_fim || "?"}` : "";
+  const show = (k: string) => {
+    if (kind[k] === "list") return <ul>{(b[k] as string[]).map((x, i) => <li key={i}>{x}</li>)}</ul>;
+    if (k === "valor") return shift;
+    if (kind[k] === "desfecho") return desf ? <span><b>{desf[0]}</b> <span className="muted">— {desf[1]}</span></span> : null;
+    if (kind[k] === "beats") return <ol className="rt-beats">{bts.map((x, i) => <li key={i}>{x.acao}{x.subtexto && <div className="rt-sub"><i>subtexto:</i> {x.subtexto}</div>}{x.sentidos && <div className="rt-sens"><i>sentidos:</i> {x.sentidos}</div>}</li>)}</ol>;
+    return val(k);
+  };
   return (
     <div className={`rt-scene s-${s.status}${adj ? " adj" : ""}`}>
       <div className="rt-scene-head" onClick={() => setOpen(!open)}>
         {open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
         <span className="rt-num">{s.number}</span><b className="grow">{s.title}</b>
         {adj ? <span className="rt-badge s-adj">ajustes</span> : null}
+        {desf && <span className={`rt-badge rt-desf d-${String(b.desfecho)}`} title={desf[1]}>{desf[0]}</span>}
+        {shift && <span className="rt-shift" title="Valor que muda na cena">{shift}</span>}
         <span className="muted rt-small">{pres.map((p) => p.nome).join(", ")}</span>
       </div>
       {open && !edit && (
@@ -208,9 +236,9 @@ function SceneCard({ s, base, onAct, locked }: { s: Scene; base: string; onAct: 
             </div>
           )}
           {GROUPS.map(([g, keys]) => {
-            const shown = keys.filter((k) => val(k));
+            const shown = keys.filter((k) => val(k) && !(shift && (k === "valor_inicio" || k === "valor_fim")));
             if (!shown.length) return null;
-            return <div key={g} className="rt-brief-g"><h5>{g}</h5>{shown.map((k) => <div key={k} className="rt-field"><span>{label[k]}</span><div>{kind[k] === "list" ? <ul>{(b[k] as string[]).map((x, i) => <li key={i}>{x}</li>)}</ul> : val(k)}</div></div>)}</div>;
+            return <div key={g} className="rt-brief-g"><h5>{g}</h5>{shown.map((k) => <div key={k} className="rt-field"><span>{label[k]}</span><div>{show(k)}</div></div>)}</div>;
           })}
           {!locked && <div className="rt-row"><button onClick={() => setEdit(true)}><IconPencil size={13} /> Editar o roteiro desta cena</button>
             <button onClick={() => { if (window.confirm(`Apagar a cena "${s.title}" do roteiro?`)) onAct(() => api.del(`${base}/scenes/${s.id}`)); }}><IconTrash size={13} /></button></div>}
@@ -231,11 +259,32 @@ function SceneCard({ s, base, onAct, locked }: { s: Scene; base: string; onAct: 
           </div>
           {GROUPS.map(([g, keys]) => (
             <div key={g} className="rt-brief-g"><h5>{g}</h5>
-              {keys.map((k) => <label key={k} className="rt-field-e"><span>{label[k]}{kind[k] === "list" ? " (um por linha)" : ""}</span><textarea rows={kind[k] === "list" ? 3 : 2} value={val(k)} onChange={(e) => set(k, e.target.value)} /></label>)}
+              {keys.map((k) => kind[k] === "desfecho" ? (
+                <label key={k} className="rt-field-e"><span>{label[k]}</span>
+                  <select value={String(b.desfecho ?? "")} onChange={(e) => setB({ ...b, desfecho: e.target.value })}>
+                    <option value="">—</option>{Object.entries(DESFECHO).map(([v, [l, d]]) => <option key={v} value={v}>{l} — {d}</option>)}
+                  </select></label>
+              ) : kind[k] === "beats" ? (
+                <div key={k} className="rt-field-e"><span>{label[k]} — o que acontece, o que fica por baixo, e um detalhe dos sentidos</span>
+                  {bts.map((x, i) => (
+                    <div key={i} className="rt-beat-e">
+                      <span className="rt-num">{i + 1}</span>
+                      <textarea rows={2} placeholder="O que acontece" value={x.acao} onChange={(e) => setBeat(i, { acao: e.target.value })} />
+                      <textarea rows={2} placeholder="Subtexto (o que não é dito)" value={x.subtexto ?? ""} onChange={(e) => setBeat(i, { subtexto: e.target.value })} />
+                      <textarea rows={2} placeholder="Sentidos (som, cheiro, toque…)" value={x.sentidos ?? ""} onChange={(e) => setBeat(i, { sentidos: e.target.value })} />
+                      <div className="rt-beat-tools">
+                        <button title="Subir" disabled={!i} onClick={() => { const a = [...bts]; [a[i - 1], a[i]] = [a[i], a[i - 1]]; setB({ ...b, batidas: a }); }}><IconArrowUp size={12} /></button>
+                        <button title="Tirar" onClick={() => setB({ ...b, batidas: bts.filter((_, j) => j !== i) })}><IconX size={12} /></button>
+                      </div>
+                    </div>
+                  ))}
+                  <button className="rt-add" onClick={() => setB({ ...b, batidas: [...bts, { acao: "" }] })}><IconPlus size={12} /> Batida</button>
+                </div>
+              ) : <label key={k} className="rt-field-e"><span>{label[k]}{kind[k] === "list" ? " (um por linha)" : ""}</span><textarea rows={kind[k] === "list" ? 3 : 2} value={val(k)} onChange={(e) => set(k, e.target.value)} /></label>)}
             </div>
           ))}
           <div className="rt-row">
-            <button className="primary" onClick={() => onAct(async () => { await api.put(`${base}/scenes/${s.id}`, { title, brief: { ...b, presentes: pres.filter((p) => p.nome.trim()) } }); setEdit(false); })}><IconCheck size={13} /> Salvar</button>
+            <button className="primary" onClick={() => onAct(async () => { await api.put(`${base}/scenes/${s.id}`, { title, brief: { ...b, presentes: pres.filter((p) => p.nome.trim()), batidas: bts.filter((x) => x.acao.trim()) } }); setEdit(false); })}><IconCheck size={13} /> Salvar</button>
             <button onClick={() => setEdit(false)}>Cancelar</button>
           </div>
         </div>
@@ -262,6 +311,7 @@ function ChapterRow({ c, o, base, busy, onAct, onJob, onWrite, projectId }: { c:
         <span className="rt-num big">{c.number}</span>
         <div className="grow">
           <b>{c.title}</b> <span className="muted rt-small">{[c.pov && `POV ${c.pov}`, c.beat, c.story_date].filter(Boolean).join(" · ")}</span>
+          <FormLine c={c} />
           <div className="rt-ch-sum">{c.summary}</div>
         </div>
         <div className="rt-ch-tags">
@@ -280,11 +330,21 @@ function ChapterRow({ c, o, base, busy, onAct, onJob, onWrite, projectId }: { c:
                 <label className="rt-field-e"><span>Momento</span><input value={f.beat} onChange={(e) => setF({ ...f, beat: e.target.value })} /></label>
                 <label className="rt-field-e"><span>Quando</span><input value={f.story_date} onChange={(e) => setF({ ...f, story_date: e.target.value })} /></label>
               </div>
+              <div className="rt-grid3">
+                <label className="rt-field-e"><span>Tamanho (palavras)</span><input type="number" min={300} max={12000} step={100} value={f.target_words ?? ""} onChange={(e) => setF({ ...f, target_words: e.target.value ? Number(e.target.value) : null })} /></label>
+                <label className="rt-field-e"><span>Zoom</span>
+                  <select value={f.zoom ?? ""} onChange={(e) => setF({ ...f, zoom: e.target.value })}><option value="">—</option>{Object.entries(ZOOM).map(([v, [l, d]]) => <option key={v} value={v}>{l} — {d}</option>)}</select></label>
+                <div className="rt-field-e"><span>Temperatura</span>
+                  <div className="rt-temp-pick" role="radiogroup" aria-label="Temperatura">
+                    {[1, 2, 3, 4, 5].map((t) => <button key={t} type="button" role="radio" aria-checked={f.tension === t} className={`t-${t}${f.tension === t ? " on" : ""}`} title={TEMP[t]} onClick={() => setF({ ...f, tension: f.tension === t ? null : t })}>{t}</button>)}
+                    <span className="muted rt-small">{f.tension ? TEMP[f.tension] : "não definida"}</span>
+                  </div></div>
+              </div>
               <label className="rt-field-e"><span>O que acontece</span><textarea rows={3} value={f.summary} onChange={(e) => setF({ ...f, summary: e.target.value })} /></label>
               <label className="rt-field-e"><span>O que muda no fim</span><textarea rows={2} value={f.change_end} onChange={(e) => setF({ ...f, change_end: e.target.value })} /></label>
               <label className="rt-field-e"><span>Ajustes e notas</span><textarea rows={2} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></label>
               <div className="rt-row">
-                <button className="primary" onClick={() => onAct(async () => { await api.put(`${base}/chapters/${c.id}`, { title: f.title, pov: f.pov, beat: f.beat, story_date: f.story_date, summary: f.summary, change_end: f.change_end, notes: f.notes }); setEdit(false); })}><IconCheck size={13} /> Salvar</button>
+                <button className="primary" onClick={() => onAct(async () => { await api.put(`${base}/chapters/${c.id}`, { title: f.title, pov: f.pov, beat: f.beat, story_date: f.story_date, summary: f.summary, change_end: f.change_end, notes: f.notes, target_words: f.target_words ? Math.max(300, Math.min(12000, Math.round(f.target_words))) : null, zoom: f.zoom ?? "", tension: f.tension ?? null }); setEdit(false); })}><IconCheck size={13} /> Salvar</button>
                 <button onClick={() => setEdit(false)}>Cancelar</button>
               </div>
             </div>
@@ -326,6 +386,37 @@ function ChapterRow({ c, o, base, busy, onAct, onJob, onWrite, projectId }: { c:
   );
 }
 
+function FormLine({ c }: { c: Chapter }) {
+  if (!c.target_words && !c.zoom && !c.tension) return null;
+  return (
+    <div className="rt-chform">
+      {c.tension ? <span className={`rt-temp t-${c.tension}`} title={`Temperatura ${c.tension}/5`}>{[1, 2, 3, 4, 5].map((t) => <i key={t} className={t <= c.tension! ? "on" : ""} />)} {TEMP[c.tension]}</span> : null}
+      {c.zoom && ZOOM[c.zoom] ? <span title={ZOOM[c.zoom][1]}>{ZOOM[c.zoom][0]}</span> : null}
+      {c.target_words ? <span>~{c.target_words.toLocaleString("pt-BR")} palavras</span> : null}
+    </div>
+  );
+}
+
+/** A temperatura dos capítulos em sequência: mostra se o livro alterna picos e respiros. */
+function TempCurve({ chapters }: { chapters: Chapter[] }) {
+  const W = 720, H = 70, pad = 10, n = chapters.length;
+  const x = (i: number) => pad + (n === 1 ? 0.5 : i / (n - 1)) * (W - pad * 2);
+  const y = (t: number) => H - pad - ((t - 1) / 4) * (H - pad * 2);
+  const pts = chapters.map((c, i) => (c.tension ? [x(i), y(c.tension), c] as const : null)).filter(Boolean) as (readonly [number, number, Chapter])[];
+  const flat = chapters.some((_, i) => i >= 4 && [0, 1, 2, 3, 4].every((k) => chapters[i - k].tension && chapters[i - k].tension === chapters[i].tension));
+  return (
+    <div className="rt-tempcurve">
+      <div className="rt-row"><b className="rt-small">Temperatura dos capítulos</b><span className="muted rt-small grow">1 calmaria · 5 clímax</span>
+        {flat && <span className="rt-badge s-adj">5 capítulos seguidos na mesma temperatura</span>}</div>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Curva de temperatura dos capítulos">
+        {[1, 3, 5].map((t) => <line key={t} x1={pad} x2={W - pad} y1={y(t)} y2={y(t)} className="rt-tc-grid" />)}
+        <path d={pts.map(([px, py], i) => `${i ? "L" : "M"}${px.toFixed(1)},${py.toFixed(1)}`).join(" ")} className="rt-curve-line" />
+        {pts.map(([px, py, c]) => <circle key={c.id} cx={px} cy={py} r={4} className={`rt-tc-dot t-${c.tension}`}><title>{`Cap. ${c.number} — ${c.title}: ${TEMP[c.tension!]}`}</title></circle>)}
+      </svg>
+    </div>
+  );
+}
+
 function ChaptersTab({ o, busy, checks, onJob, onAct, base, onWrite, projectId }: { o: Outline; busy: boolean; checks: any[]; onJob: (k: string, x?: Record<string, unknown>) => void; onAct: (f: () => Promise<unknown>) => void; base: string; onWrite: (id: string) => void; projectId: string }) {
   const total = Number(String(o.arc?.notes ?? "").match(/capitulos_total=(\d+)/)?.[1]) || 20;
   const [n, setN] = useState(total);
@@ -352,6 +443,7 @@ function ChaptersTab({ o, busy, checks, onJob, onAct, base, onWrite, projectId }
           {allOk && <button disabled={busy} onClick={() => onJob("cenas", {})} title="Roteiriza os próximos 3 capítulos sem roteiro"><IconWand size={13} /> Roteirizar os próximos 3</button>}
         </div>
       )}
+      {o.chapters.some((c) => c.tension) && <TempCurve chapters={o.chapters} />}
       <div className="rt-chs">{o.chapters.map((c) => <ChapterRow key={c.id} c={c} o={o} base={base} busy={busy} onAct={onAct} onJob={onJob} onWrite={onWrite} projectId={projectId} />)}</div>
     </div>
   );
@@ -388,7 +480,7 @@ function StatesTab({ o, onAct, base }: { o: Outline; onAct: (f: () => Promise<un
 function StateForm({ v, onSave, onCancel }: { v: Partial<State>; onSave: (v: Partial<State>) => void; onCancel: () => void }) {
   const [f, setF] = useState<Partial<State>>(v);
   return (
-    <div className="rt-form">
+    <div className="rt-chform">
       <div className="rt-grid3">
         <label className="rt-field-e"><span>Personagem</span><input value={f.name ?? ""} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
         <label className="rt-field-e"><span>Fim do capítulo (0 = início)</span><input type="number" min={0} value={f.chapter_number ?? 0} onChange={(e) => setF({ ...f, chapter_number: Number(e.target.value) })} /></label>
@@ -444,7 +536,7 @@ function SecretForm({ v, onSave, onCancel }: { v: Partial<Secret>; onSave: (v: u
   const [f, setF] = useState<Partial<Secret>>(v);
   const [kb, setKb] = useState((v.known_by ?? []).map((k) => `${k.nome}: ${k.desde}`).join("\n"));
   return (
-    <div className="rt-form">
+    <div className="rt-chform">
       <label className="rt-field-e"><span>Segredo</span><input value={f.title ?? ""} onChange={(e) => setF({ ...f, title: e.target.value })} /></label>
       <label className="rt-field-e"><span>A verdade</span><textarea rows={2} value={f.truth ?? ""} onChange={(e) => setF({ ...f, truth: e.target.value })} /></label>
       <div className="rt-grid3">
@@ -461,7 +553,7 @@ function PromiseForm({ v, onSave, onCancel }: { v: Partial<Promise_>; onSave: (v
   const [f, setF] = useState<Partial<Promise_>>(v);
   const num = (s: string) => (s ? Number(s) : null);
   return (
-    <div className="rt-form">
+    <div className="rt-chform">
       <label className="rt-field-e"><span>Promessa</span><input value={f.title ?? ""} onChange={(e) => setF({ ...f, title: e.target.value })} /></label>
       <div className="rt-grid3">
         <label className="rt-field-e"><span>Tipo</span><select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{["pista", "misterio", "promessa", "objeto"].map((k) => <option key={k}>{k}</option>)}</select></label>
