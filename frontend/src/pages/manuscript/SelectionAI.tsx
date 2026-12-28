@@ -194,14 +194,17 @@ export function useSelectionAI(editor: Editor | null, projectId: string, nodeId:
 }
 
 // ── menu de ações (bolha sobre a seleção e botão da barra) ──
-export function AiActions({ onRun, compact, hasSelection, onNote }: {
+export function AiActions({ onRun, compact, hasSelection, onNote, startNoting, onNoteClose }: {
   onRun: (a: AiAction, instruction?: string) => void; compact?: boolean; hasSelection: boolean;
   /** "Comentar": comentário no trecho selecionado (estilo Google Docs); analyze = já pede a resposta da IA */
   onNote?: (note: string, analyze: boolean) => Promise<boolean>;
+  /** abre direto na caixa de comentário (celular) e avisa quando ela fecha */
+  startNoting?: boolean; onNoteClose?: () => void;
 }) {
   const [more, setMore] = useState(false);
   const [ask, setAsk] = useState("");
-  const [noting, setNoting] = useState(false);
+  const [noting, setNotingRaw] = useState(!!startNoting);
+  const setNoting = (v: boolean) => { setNotingRaw(v); if (!v) onNoteClose?.(); };
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const send = () => { const q = ask.trim(); if (q) { onRun("custom", q); setAsk(""); setMore(false); } };
