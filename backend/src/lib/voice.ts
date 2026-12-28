@@ -44,9 +44,11 @@ const SCENE_PT: Record<string, string> = { geral: "geral", dialogo: "diálogo", 
 /** Bloco de estilo para o pedido: o que nunca escrever e os trechos que mostram a voz do livro. */
 export function styleBlock(banned: Banned[], samples: Sample[], maxSampleChars = 3500): string {
   const parts: string[] = [];
-  if (banned.length) {
-    parts.push(`## Expressões banidas neste livro (não use nenhuma, nem variações)\n${banned.map((b) => `- ${b.is_regex ? `padrão /${b.term}/` : `"${b.term}"`}${b.hint ? ` → ${b.hint}` : ""}`).join("\n")}`);
-  }
+  const line = (b: Banned) => `- ${b.is_regex ? `padrão /${b.term}/` : `"${b.term}"`}${b.hint ? ` → ${b.hint}` : ""}`;
+  const world = banned.filter((b) => b.category === "anacronismo");
+  const style = banned.filter((b) => b.category !== "anacronismo");
+  if (world.length) parts.push(`## Palavras e coisas que NÃO existem neste mundo (nunca use, nem no plural nem em variações; use a troca indicada)\n${world.map(line).join("\n")}`);
+  if (style.length) parts.push(`## Expressões banidas neste livro (não use nenhuma, nem variações)\n${style.map(line).join("\n")}`);
   if (samples.length) {
     const picked: string[] = []; let used = 0;
     for (const s of samples) {
@@ -59,12 +61,18 @@ export function styleBlock(banned: Banned[], samples: Sample[], maxSampleChars =
   return parts.join("\n\n");
 }
 
+/** Expressão simples vira busca por palavra inteira, aceitando o plural ("carro" pega "carros", não "carroça"). */
+export function plainPattern(term: string) {
+  const esc = term.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return `(?<![\\p{L}\\p{N}])${esc}(?:s|es)?(?![\\p{L}\\p{N}])`;
+}
+
 /** Procura as expressões banidas no texto (sem IA). */
 export function scanBanned(text: string, banned: Banned[]) {
   const hits: { termId: string; term: string; severity: string; hint: string; index: number; match: string }[] = [];
   for (const b of banned) {
     let re: RegExp;
-    try { re = b.is_regex ? new RegExp(b.term, "giu") : new RegExp(b.term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu"); } catch { continue; }
+    try { re = new RegExp(b.is_regex ? b.term : plainPattern(b.term), "giu"); } catch { continue; }
     for (const m of text.matchAll(re)) { if (m[0]) hits.push({ termId: b.id, term: b.term, severity: b.severity, hint: b.hint, index: m.index ?? 0, match: m[0] }); if (hits.length > 400) break; }
   }
   return hits.sort((a, b) => a.index - b.index);
