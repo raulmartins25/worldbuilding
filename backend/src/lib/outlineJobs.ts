@@ -5,7 +5,7 @@ import { agentConfig } from "./agentRunner";
 import { parseJson, runJsonAgent } from "./jsonAgent";
 import { bibleDigest, type BibleItem } from "./studio";
 import { STRUCTURES, STRUCTURE_BY_KEY, type Structure } from "./structures";
-import { arcMessages, castingMessages, chaptersMessages, normalizeBrief, normChecks, scenesMessages, type OutlineCtx } from "./outline";
+import { arcMessages, castingMessages, chapterFormText, chaptersMessages, normalizeBrief, normChecks, normTension, normZoom, scenesMessages, type OutlineCtx } from "./outline";
 
 const STALE_MIN = 20;
 export const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -41,11 +41,11 @@ export function arcText(a?: { structure: string | null; beats: any[]; status: st
 }
 
 export async function chaptersText(pid: string, withScenes = true) {
-  const chs = await sql`SELECT id, number, title, pov, summary, change_end, beat, story_date, status FROM outline_chapters WHERE project_id = ${pid} ORDER BY number`;
+  const chs = await sql`SELECT id, number, title, pov, summary, change_end, beat, story_date, status, target_words, zoom, tension FROM outline_chapters WHERE project_id = ${pid} ORDER BY number`;
   if (!chs.length) return "";
   const scenes = withScenes ? await sql`SELECT chapter_id, number, title, brief FROM outline_scenes WHERE project_id = ${pid} ORDER BY number` : [];
   return chs.map((c) => {
-    const head = `Cap. ${c.number} — ${c.title}${c.pov ? ` [POV: ${c.pov}]` : ""}${c.beat ? ` (${c.beat})` : ""}${c.story_date ? ` · ${c.story_date}` : ""}${c.status === "proposta" ? " (proposta)" : ""}\n  ${c.summary}${c.change_end ? `\n  Muda no fim: ${c.change_end}` : ""}`;
+    const head = `Cap. ${c.number} — ${c.title}${c.pov ? ` [POV: ${c.pov}]` : ""}${c.beat ? ` (${c.beat})` : ""}${c.story_date ? ` · ${c.story_date}` : ""}${c.status === "proposta" ? " (proposta)" : ""}\n  ${c.summary}${c.change_end ? `\n  Muda no fim: ${c.change_end}` : ""}${chapterFormText(c) ? `\n  Forma: ${chapterFormText(c)}` : ""}`;
     const sc = scenes.filter((s) => s.chapter_id === c.id).map((s) => `  · cena ${s.number}: ${s.title}${(s.brief?.presentes ?? []).length ? ` — com ${(s.brief.presentes as any[]).map((p) => p.nome).join(", ")}` : ""}`);
     return [head, ...sc].join("\n");
   }).join("\n");
@@ -168,9 +168,12 @@ async function runChapters(pid: string, userId: string, input: JobInput) {
     let i = 0;
     for (const c of caps) {
       i++;
-      await tx`INSERT INTO outline_chapters (project_id, number, title, pov, summary, change_end, beat, story_date, target_words, status)
+      const w = Math.round(Number(c.palavras)) || words;
+      const cw = Math.max(Math.round(words * 0.4), Math.min(Math.round(words * 2), w));
+      await tx`INSERT INTO outline_chapters (project_id, number, title, pov, summary, change_end, beat, story_date, target_words, zoom, tension, status)
         VALUES (${pid}, ${i}, ${String(c.titulo ?? `Capítulo ${i}`).slice(0, 200)}, ${String(c.pov ?? "").slice(0, 120)}, ${String(c.resumo ?? "").slice(0, 3000)},
-          ${String(c.muda ?? "").slice(0, 1500)}, ${String(c.momento ?? "").slice(0, 200)}, ${String(c.quando ?? "").slice(0, 200)}, ${words}, 'proposta')`;
+          ${String(c.muda ?? "").slice(0, 1500)}, ${String(c.momento ?? "").slice(0, 200)}, ${String(c.quando ?? "").slice(0, 200)}, ${Math.max(300, Math.min(12000, cw))},
+          ${normZoom(c.zoom)}, ${normTension(c.temperatura)}, 'proposta')`;
     }
     const haveS = new Set((await tx`SELECT lower(title) AS t FROM story_secrets WHERE project_id = ${pid}`).map((x) => String(x.t)));
     for (const s of (out.segredos ?? []).slice(0, 20)) {
@@ -193,15 +196,15 @@ async function runChapters(pid: string, userId: string, input: JobInput) {
 async function runScenes(pid: string, userId: string, input: JobInput) {
   const nums = [...new Set((input.capitulos ?? []).map(Number).filter((n) => Number.isInteger(n) && n > 0))].sort((a, b) => a - b).slice(0, 4);
   let chs: any[] = nums.length
-    ? await sql`SELECT id, number, title, pov, summary, change_end, beat, story_date, target_words FROM outline_chapters WHERE project_id = ${pid} AND number = ANY(${nums}) ORDER BY number`
-    : await sql`SELECT c.id, c.number, c.title, c.pov, c.summary, c.change_end, c.beat, c.story_date, c.target_words FROM outline_chapters c
+    ? await sql`SELECT id, number, title, pov, summary, change_end, beat, story_date, target_words, zoom, tension FROM outline_chapters WHERE project_id = ${pid} AND number = ANY(${nums}) ORDER BY number`
+    : await sql`SELECT c.id, c.number, c.title, c.pov, c.summary, c.change_end, c.beat, c.story_date, c.target_words, c.zoom, c.tension FROM outline_chapters c
         WHERE c.project_id = ${pid} AND c.node_id IS NULL AND NOT EXISTS (SELECT 1 FROM outline_scenes s WHERE s.chapter_id = c.id) ORDER BY c.number LIMIT 3`;
   const locked = new Set((await sql`SELECT DISTINCT chapter_id FROM outline_scenes WHERE project_id = ${pid} AND status = 'decidido'`).map((r) => String(r.chapter_id)));
   chs = chs.filter((c) => !locked.has(String(c.id)));
   if (!chs.length) throw new Error("Não há capítulos para roteirizar (os pedidos já têm cenas aprovadas, ou a lista de capítulos está vazia).");
   const words = Number(chs[0].target_words) || (await wordsPerChapter(pid));
   const ctx = await outlineCtx(pid, Number(chs[0].number));
-  const targets = chs.map((c) => `Cap. ${c.number} — ${c.title}${c.pov ? ` [POV: ${c.pov}]` : ""}${c.beat ? ` (${c.beat})` : ""}${c.story_date ? ` · ${c.story_date}` : ""}\n${c.summary}${c.change_end ? `\nMuda no fim: ${c.change_end}` : ""}`).join("\n\n");
+  const targets = chs.map((c) => `Cap. ${c.number} — ${c.title}${c.pov ? ` [POV: ${c.pov}]` : ""}${c.beat ? ` (${c.beat})` : ""}${c.story_date ? ` · ${c.story_date}` : ""}\n${c.summary}${c.change_end ? `\nMuda no fim: ${c.change_end}` : ""}\nForma: ${chapterFormText({ ...c, target_words: c.target_words || words })}`).join("\n\n");
   const cfg = await agentConfig(pid, "architect");
   const r = await runJsonAgent(cfg, scenesMessages(cfg, ctx, targets, words, input.instrucao), { projectId: pid, userId, action: "outline_scenes", maxTokens: Math.min(32000, 4000 + chs.length * 5500) });
   const out = parseJson<{ capitulos?: any[]; estados_fim?: any[]; checagens?: unknown }>(r.text);
