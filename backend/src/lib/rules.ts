@@ -8,7 +8,7 @@ import { JSON_ONLY } from "./jsonAgent";
 export interface StyleRule { id: string; rule: string; scope: string; scope_value: string; intensity: string; wrong: string; right_text: string; why: string; }
 
 /** Agentes que recebem as regras aprendidas. */
-export const RULE_AGENTS = new Set(["writer", "chief_editor", "selection", "planner", "prose", "dialogue", "architect"]);
+export const RULE_AGENTS = new Set(["writer", "chief_editor", "selection", "planner", "prose", "dialogue", "architect", "analyst"]);
 
 export function rulesBlock(rules: StyleRule[]) {
   if (!rules.length) return "";
