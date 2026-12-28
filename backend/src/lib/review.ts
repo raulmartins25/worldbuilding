@@ -196,7 +196,7 @@ const ROLE: Record<ReviewAgent, { intro: string; max: number; sug: "sempre" | "o
   world_rules: { max: 12, sug: "raro", intro:
     "Você é o revisor das REGRAS DO MUNDO de um romance de ficção. Use as fichas de magia, religião, conhecimento, espécies e facções. " +
     "Aponte quando o texto viola um custo, limite ou regra definida; quando uma hierarquia, costume ou lei é ignorada; quando surge uma capacidade nova que " +
-    "conflita com o que foi estabelecido ou que resolve o problema fácil demais (deus ex machina). Não comente estilo nem gramática." },
+    "conflita com o que foi estabelecido ou que resolve o problema fácil demais (deus ex machina); quando uma regra é usada e o CUSTO ou os sinais descritos na ficha não aparecem, ou passa do LIMITE, ou faz algo que a ficha diz que ela NUNCA permite. Não comente estilo nem gramática." },
   dialogue: { max: 15, sug: "opcional", intro:
     "Você é o revisor de DIÁLOGOS de um romance em português do Brasil. Avalie: a voz de cada personagem é coerente com a ficha e diferente das outras? " +
     "As falas soam naturais em voz alta? Há exposição forçada (\"como você sabe…\"), personagens explicando o que o outro já sabe, discursos longos demais, " +
