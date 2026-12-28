@@ -1,6 +1,7 @@
 // Importação de histórias e Manuscrito: converter Markdown ↔ documento do editor, gravar fichas e capítulos.
 // Separado do server.mjs para o arquivo caber nos limites de envio; recebe o banco e a IA do servidor.
-export function makeStory({ sql, ai, AI_MODELS }) {
+export function makeStory({ sql, ai, AI_MODELS, aiReady }) {
+  const norm = (s) => String(s ?? "").trim().toLowerCase();
 const cleanAliases = (list, title) => {
   const seen = new Set([norm(title)]);
   const out = [];
@@ -249,7 +250,7 @@ async function loreImport(a) {
 
   // 5) embeddings (opcional, fora da transação)
   if (a.embed && !a.dry_run && touched.size) {
-    if (!AI_KEY) report.avisos.push("embed pedido, mas OPENROUTER_API_KEY não está configurada no mcp");
+    if (!aiReady) report.avisos.push("embed pedido, mas OPENROUTER_API_KEY não está configurada no mcp");
     else {
       let n = 0;
       for (const id of touched) {
