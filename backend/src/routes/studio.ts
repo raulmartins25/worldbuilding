@@ -1,5 +1,6 @@
 // Criação com o Condutor: a conversa (um turno por mensagem do autor), a bíblia com status, as ações do autor
 // sobre cada item, a aprovação de fases e a geração das fichas e do Guia de Estilo pelo Guardião.
+import { noOpenHandoff, providerFor } from "../lib/handoff";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { sql } from "../db/raw";
@@ -275,12 +276,13 @@ async function overview(s: StudioRow) {
   const items = await liveItems(s.project_id);
   const keys = items.map((i) => i.key);
   const mat = (s.data?.materialize ?? {}) as Record<string, any>;
+  const chatMode = (await providerFor(s.project_id)) === "claude_chat";
   const lastChange = new Map<string, number>();
   for (const r of await sql`SELECT phase, max(updated_at) AS t FROM bible_items WHERE project_id = ${s.project_id} AND status IN ('decidido','alterado','arquivado') GROUP BY phase`)
     lastChange.set(String(r.phase), Date.parse(String(r.t)));
   const phases = PHASES.map((p) => {
     const m = mat[p.key];
-    if (m?.status === "running" && Date.now() - Date.parse(m.startedAt) > STALE_MIN * 60000) m.status = "failed", m.error = "interrompido";
+    if (m?.status === "running" && Date.now() - Date.parse(m.startedAt) > STALE_MIN * (chatMode ? 5 : 1) * 60000) m.status = "failed", m.error = "interrompido";
     return {
       key: p.key, title: p.title, goal: p.goal, done: s.phases_done.includes(p.key), current: s.phase === p.key,
       progress: phaseProgress(p, keys), topics: p.topics.map((t) => ({ key: t.key, title: t.title, required: !!t.required })),
@@ -352,7 +354,7 @@ export async function studioRoutes(app: FastifyInstance) {
     }).parse(req.body);
     let s = await loadStudio(req.user.sub, pid);
     if (s.busy_since && Date.now() - Date.parse(s.busy_since) < BUSY_MIN * 60000) throw httpError(409, "O Condutor ainda está respondendo a mensagem anterior.");
-    const [lock] = await sql`UPDATE studios SET busy_since = now() WHERE id = ${s.id} AND (busy_since IS NULL OR busy_since < now() - make_interval(mins => ${BUSY_MIN})) RETURNING id`;
+    const [lock] = await sql`UPDATE studios SET busy_since = now() WHERE id = ${s.id} AND (busy_since IS NULL OR (busy_since < now() - make_interval(mins => ${BUSY_MIN}) AND ${noOpenHandoff(pid, 'studio_turn%')})) RETURNING id`;
     if (!lock) throw httpError(409, "O Condutor ainda está respondendo a mensagem anterior.");
     let userMsg: unknown = null;
     try {
