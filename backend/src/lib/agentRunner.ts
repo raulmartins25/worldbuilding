@@ -6,11 +6,13 @@ import { chatCall, type ChatMsg } from "./openai";
 import { httpError } from "./guard";
 import { DIALOGUE_RULE, DIALOGUE_RULE_AGENTS } from "./dialogue";
 import { activeRules, rulesBlock, RULE_AGENTS } from "./rules";
+import { STYLE_AGENTS, styleBlock, activeBanned, activeSamples } from "./voice";
 
 export interface AgentConfig {
   key: string; name: string; model: string; fallback: string | null;
   temperature: number; enabled: boolean; instructions: string; styleGuide: string; dialogueRule: boolean;
   learnedRules?: string;   // regras aprendidas com as correções do autor (só para os agentes de escrita e revisão de estilo)
+  styleExtras?: string;    // expressões banidas e trechos-modelo do livro
 }
 
 export async function agentConfig(projectId: string, key: string): Promise<AgentConfig> {
@@ -28,6 +30,7 @@ export async function agentConfig(projectId: string, key: string): Promise<Agent
     styleGuide: ((p?.style_guide as string | null) ?? "").trim(),
     dialogueRule: p ? p.dialogue_rule !== false : true,
     learnedRules: RULE_AGENTS.has(key) ? rulesBlock(await activeRules(projectId)) : "",
+    styleExtras: STYLE_AGENTS.has(key) ? styleBlock(await activeBanned(projectId), await activeSamples(projectId)) : "",
   };
 }
 
@@ -47,6 +50,7 @@ export function authorBlock(cfg: AgentConfig) {
   if (cfg.styleGuide) parts.push(`## Guia de Estilo do autor (siga sempre)\n${cfg.styleGuide}`);
   if (cfg.dialogueRule && DIALOGUE_RULE_AGENTS.has(cfg.key)) parts.push(`## Regra de diálogo (siga sempre)\n${DIALOGUE_RULE}`);
   if (cfg.learnedRules) parts.push(cfg.learnedRules);
+  if (cfg.styleExtras) parts.push(cfg.styleExtras);
   if (cfg.instructions) parts.push(`## Instruções extras do autor para você\n${cfg.instructions}`);
   return parts.join("\n\n");
 }
