@@ -1,8 +1,8 @@
 // Sala de Revisão: contexto de cada revisor, prompts, contagem automática de repetições,
 // leitura da resposta (JSON) e ancoragem de cada comentário no trecho exato do texto.
-import { continuityFor } from "./outlineJobs";
+import { chapterScript, continuityFor } from "./outlineJobs";
 import { sql } from "../db/raw";
-import { citedEntries, entityBrief } from "./storyContext";
+import { citedEntries, entityBrief, FULL_ENTRY_NOTE, ruleEntries, triggeredEntries } from "./storyContext";
 import { echoReport } from "./dialogue";
 
 export const REVIEW_AGENTS = ["continuity", "world_rules", "dialogue", "prose", "structure", "grammar", "repetition", "critic"] as const;
@@ -18,7 +18,24 @@ export interface ReviewContext {
   cited: string;            // fichas citadas no texto
   characters: string;       // só personagens citados (para o revisor de diálogo)
   rules: string;            // fichas de regras do mundo (magia, religião, conhecimento, espécies)
+  script?: string;          // roteiro aprovado das cenas (quando o capítulo vem da Estrutura)
   story?: string;           // continuidade registrada na Estrutura (estado, segredos, promessas, o que não revelar)
+}
+
+// limites (em caracteres) das fichas completas em cada pedido
+export const ENTRY_MAX = 50000, RULES_MAX = 20000, CHARS_MAX = 30000;
+
+/** Fichas que um revisor consulta para um texto: citadas (e de consulta), só personagens, e regras do mundo que ainda não entraram. */
+export async function reviewEntryIds(projectId: string, text: string, cited: Awaited<ReturnType<typeof citedEntries>>) {
+  const trig = await triggeredEntries(projectId, text);
+  const chars = cited.filter((c) => c.entry.type === "character").map((c) => c.entry.id);
+  const ids = [...new Set([...cited.slice(0, 25).map((c) => c.entry.id), ...trig])].slice(0, 30);
+  const minor = new Set(chars.slice(8));   // personagem pouco citado vai resumido
+  return {
+    cited: { ids, full: new Set([...ids, ...chars].filter((id) => !minor.has(id) || trig.includes(id))) },
+    chars: chars.slice(0, 15),
+    rules: await ruleEntries(projectId, ids),
+  };
 }
 
 export async function loadReviewContext(projectId: string, nodeId: string): Promise<ReviewContext> {
@@ -49,12 +66,7 @@ export async function loadReviewContext(projectId: string, nodeId: string): Prom
 
   const text = String(n.body_text ?? "");
   const cited = await citedEntries(projectId, text);
-  const citedIds = cited.map((c) => c.entry.id).slice(0, 30);
-  const charIds = cited.filter((c) => c.entry.type === "character").map((c) => c.entry.id).slice(0, 15);
-  const ruleRows = await sql`
-    SELECT id FROM entries WHERE project_id = ${projectId} AND status <> 'archived'
-      AND type IN ('magic_system', 'religion', 'lore', 'species', 'faction')
-    ORDER BY (status = 'canon') DESC, importance DESC, updated_at DESC LIMIT 20`;
+  const pick = await reviewEntryIds(projectId, text, cited);
 
   const kindPt = n.kind === "scene" ? "cena" : "capítulo";
   const where = [
@@ -72,12 +84,12 @@ export async function loadReviewContext(projectId: string, nodeId: string): Prom
   const story = await continuityFor(projectId, chapterNum, (oc?.id as string) ?? null);
 
   return {
-    story,
+    story, script: await chapterScript((oc?.id as string) ?? null),
     nodeId, title: n.title, kind: kindPt, text, words: Number(n.word_count ?? 0), where,
     previous, next: nx ? `- ${nx.title}: ${String(nx.summary).trim().slice(0, 1200)}` : "",
-    cited: await entityBrief(projectId, citedIds, 14000),
-    characters: await entityBrief(projectId, charIds, 9000),
-    rules: await entityBrief(projectId, ruleRows.map((r) => r.id as string), 9000),
+    cited: await entityBrief(projectId, pick.cited.ids, ENTRY_MAX, pick.cited.full),
+    characters: await entityBrief(projectId, pick.chars, CHARS_MAX, pick.cited.full),
+    rules: await entityBrief(projectId, pick.rules.ids, RULES_MAX, pick.rules.full),
   };
 }
 
@@ -225,15 +237,26 @@ const ROLE: Record<ReviewAgent, { intro: string; max: number; sug: "sempre" | "o
     "aponte uma ocorrência no texto e sugira a troca. Considere também tiques e clichês listados." },
 };
 
+/** O que cada revisor confere no roteiro aprovado. O leitor crítico fica de fora de propósito: ele lê sem saber o que vem. */
+const SCRIPT_CHECK: Partial<Record<ReviewAgent, string>> = {
+  continuity: "Confira se o texto respeita o roteiro: quem está em cena, onde, quando, o que cada um sabe, as pistas a plantar e o que NÃO pode ser revelado. Aponte o que falta, o que contradiz e o que foi entregue cedo demais. Não cobre detalhe por detalhe: o texto pode ter mais vida do que o roteiro.",
+  world_rules: "Use o roteiro para saber que regras do mundo estão em jogo em cada cena.",
+  dialogue: "Confira se o que precisava ser dito foi dito, no tom das falas-modelo e do estado emocional de cada um (\"quer\", \"emoção\", \"esconde\"). As falas podem ser diferentes das do roteiro. Aponte fala alegre, espirituosa ou calma demais para o que está acontecendo.",
+  prose: "Use o roteiro para julgar se o TOM e o ritmo servem à cena, e se o texto explica em voz alta o que o roteiro marca como subtexto ou contexto.",
+  structure: "Confira cena por cena: o objetivo e o obstáculo aparecem? A VIRADA acontece de verdade? O resultado e o gancho são os do roteiro? O TOM combina com a situação (medo, violência, luto, alívio)? Diga qual cena falhou e o que faltou. Tom errado ou virada ausente tem gravidade alta.",
+};
+
 export function buildPrompt(agent: ReviewAgent, ctx: ReviewContext, author: string) {
   const r = ROLE[agent];
   const system = [r.intro, FORMAT(r.max, r.sug), author].filter(Boolean).join("\n\n");
   const blocks: (string | false)[] = [`## Onde estamos\n${ctx.where}`];
-  if (agent === "continuity") blocks.push(ctx.previous && `## O que aconteceu antes (resumos)\n${ctx.previous}`, ctx.cited && `## Fichas do mundo citadas\n${ctx.cited}`, ctx.rules && `## Regras do mundo\n${ctx.rules}`,
+  const script = !!ctx.script && SCRIPT_CHECK[agent];
+  if (script) blocks.push(`## Roteiro aprovado das cenas\n${script}\n\n${ctx.script}`);
+  if (agent === "continuity") blocks.push(ctx.previous && `## O que aconteceu antes (resumos)\n${ctx.previous}`, ctx.cited && `## Fichas do mundo citadas\n${FULL_ENTRY_NOTE}\n\n${ctx.cited}`, ctx.rules && `## Regras do mundo\n${ctx.rules}`,
     !!ctx.story && `## Continuidade registrada na Estrutura\n${ctx.story}`);
-  if (agent === "world_rules") blocks.push(ctx.rules && `## Regras do mundo\n${ctx.rules}`, ctx.cited && `## Fichas citadas\n${ctx.cited}`,
+  if (agent === "world_rules") blocks.push(ctx.rules && `## Regras do mundo\n${ctx.rules}`, ctx.cited && `## Fichas citadas\n${FULL_ENTRY_NOTE}\n\n${ctx.cited}`,
     !!ctx.story && `## Continuidade registrada na Estrutura\n${ctx.story}`);
-  if (agent === "dialogue") blocks.push(ctx.characters && `## Personagens citados\n${ctx.characters}`, `## Ecos detectados automaticamente\n${echoReport(ctx.text)}`);
+  if (agent === "dialogue") blocks.push(ctx.characters && `## Personagens citados\n${FULL_ENTRY_NOTE}\n\n${ctx.characters}`, `## Ecos detectados automaticamente\n${echoReport(ctx.text)}`);
   if (agent === "critic") blocks.push(ctx.previous && `## O que aconteceu antes (resumos)\n${ctx.previous.slice(-3000)}`);
   if (agent === "structure") blocks.push(ctx.previous && `## O que aconteceu antes (resumos)\n${ctx.previous}`, ctx.next && `## O que vem depois\n${ctx.next}`);
   if (agent === "repetition") blocks.push(`## Contagem automática\n${repetitionReport(ctx.text)}`);
