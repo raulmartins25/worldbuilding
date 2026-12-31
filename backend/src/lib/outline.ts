@@ -14,7 +14,7 @@ export const DESFECHOS: Record<Exclude<Desfecho, "">, string> = {
   nao: "Não (falha)", nao_e: "Não, e… (falha e ainda piora)",
 };
 export interface SceneBrief {
-  titulo?: string; contexto?: string; falas_modelo?: string[]; pov?: string; local?: string; quando?: string; hora?: string; clima?: string; sentidos?: string; tempo_desde_anterior?: string;
+  titulo?: string; tipo_cena?: string; contexto?: string; falas_modelo?: string[]; pov?: string; local?: string; quando?: string; hora?: string; clima?: string; sentidos?: string; tempo_desde_anterior?: string;
   presentes?: Present[];
   objetivo?: string; obstaculo?: string; em_jogo?: string; virada?: string; desfecho?: Desfecho; resultado?: string; saida?: string; gancho?: string;
   valor?: string; valor_inicio?: string; valor_fim?: string;
@@ -50,7 +50,7 @@ export function normalizeBrief(b: any): SceneBrief {
     quer: S(p.quer, 400), esconde: S(p.esconde, 400), itens: S(p.itens, 300),
   }));
   return {
-    titulo: S(b.titulo, 160), contexto: S(b.contexto, 4000), falas_modelo: LIST(b.falas_modelo, 40), pov: S(b.pov, 120), local: S(b.local, 400), quando: S(b.quando, 300),
+    titulo: S(b.titulo, 160), tipo_cena: S(b.tipo_cena, 120), contexto: S(b.contexto, 4000), falas_modelo: LIST(b.falas_modelo, 40), pov: S(b.pov, 120), local: S(b.local, 400), quando: S(b.quando, 300),
     hora: S(b.hora, 120), clima: S(b.clima, 300), sentidos: S(b.sentidos, 800), tempo_desde_anterior: S(b.tempo_desde_anterior, 600),
     presentes,
     objetivo: S(b.objetivo), obstaculo: S(b.obstaculo), em_jogo: S(b.em_jogo), virada: S(b.virada), desfecho: DESF(b.desfecho), resultado: S(b.resultado), saida: S(b.saida), gancho: S(b.gancho),
@@ -99,6 +99,7 @@ export function sceneBriefText(b: SceneBrief) {
   L.push("### Regras do mundo nesta cena");
   add("Regras (magia: custo, limite, como aparece na prosa)", b.regras_mundo); add("Termos do glossário", b.termos); add("Títulos e tratamento entre os presentes", b.tratamento);
   L.push("### Forma");
+  add("Tipo de cena", b.tipo_cena);
   add("Tamanho", b.palavras ? `cerca de ${b.palavras} palavras` : ""); add("Ritmo", b.ritmo); add("Proporção", b.proporcao); add("Regras de estilo que mais pesam aqui", b.estilo); add("Limites de conteúdo", b.limites);
   list("Ajustes marcados pelo autor ou pelo elenco", b.ajustes);
   if (b.estados_saida?.length || b.objetos?.length) {
