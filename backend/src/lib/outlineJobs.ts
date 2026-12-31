@@ -7,7 +7,7 @@ import { agentConfig } from "./agentRunner";
 import { parseJson, runJsonAgent } from "./jsonAgent";
 import { bibleDigest, type BibleItem } from "./studio";
 import { STRUCTURES, STRUCTURE_BY_KEY, type Structure } from "./structures";
-import { arcMessages, castingMessages, chapterFormText, chaptersMessages, normalizeBrief, normChecks, normTension, normZoom, scenesMessages, type OutlineCtx } from "./outline";
+import { arcMessages, castingMessages, chapterFormText, chaptersMessages, normalizeBrief, normChecks, normTension, normZoom, sceneBriefText, scenesMessages, type OutlineCtx } from "./outline";
 
 const STALE_MIN = 20;
 export const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -60,9 +60,48 @@ export async function statesBefore(pid: string, chapter: number) {
     [r.location && `onde: ${r.location}`, r.physical && `corpo: ${r.physical}`, r.emotional && `emoção: ${r.emotional}`, r.power && `poder: ${r.power}`, r.items && `itens: ${r.items}`, r.knows && `sabe: ${r.knows}`].filter(Boolean).join("; ")).join("\n");
 }
 
+/** Quem sabe o segredo e desde quando (aceita também o formato antigo, só com o nome). */
+const knownBy = (v: unknown): { nome: string; desde: number }[] => (Array.isArray(v) ? v : [])
+  .map((k: any) => (typeof k === "string" ? { nome: k, desde: 0 } : { nome: String(k?.nome ?? ""), desde: Number(k?.desde) || 0 })).filter((k) => k.nome.trim());
+
 export async function secretsText(pid: string) {
   const rows = await sql`SELECT title, truth, known_by, reader_learns, status FROM story_secrets WHERE project_id = ${pid} ORDER BY coalesce(reader_learns, 999)`;
-  return rows.map((s) => `- ${s.title}: ${s.truth} Sabem: ${((s.known_by as any[]) ?? []).map((k) => `${k.nome} (${k.desde ? `desde o cap. ${k.desde}` : "desde antes do livro"})`).join(", ") || "ninguém além do autor"}. O leitor descobre: ${s.reader_learns ? `cap. ${s.reader_learns}` : "não definido"}${s.status === "revelado" ? " (já revelado)" : ""}.`).join("\n");
+  return rows.map((s) => `- ${s.title}: ${s.truth} Sabem: ${knownBy(s.known_by).map((k) => `${k.nome} (${k.desde ? `desde o cap. ${k.desde}` : "desde antes do livro"})`).join(", ") || "ninguém além do autor"}. O leitor descobre: ${s.reader_learns != null ? `cap. ${s.reader_learns}` : "não definido"}${s.status === "revelado" ? " (já revelado)" : ""}.`).join("\n");
+}
+
+const hasName = (text: string, name: string) => new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u").test(text);
+
+/** Para quem escreve: os segredos que envolvem quem está em cena, com quem já sabe, quem descobre aqui, quem ainda não sabe e onde está o leitor. */
+export async function secretsForScene(pid: string, chapter: number, cast: string[]) {
+  if (!cast.length) return "";
+  const rows = await sql`SELECT title, truth, known_by, reader_learns, status FROM story_secrets WHERE project_id = ${pid} ORDER BY coalesce(reader_learns, 999), title`;
+  const out: string[] = [];
+  for (const s of rows) {
+    const kb = knownBy(s.known_by);
+    const about = `${s.title} ${s.truth} ${kb.map((k) => k.nome).join(" ")}`;
+    if (!cast.some((n) => hasName(about, n))) continue;
+    const who = (n: string) => kb.find((k) => hasName(k.nome, n));
+    // o que ninguém em cena sabe e o leitor também não fica de fora: não há como errar com o que não se conhece
+    const open = s.status === "revelado" || (s.reader_learns != null && Number(s.reader_learns) <= chapter);
+    if (!open && !cast.some((n) => { const k = who(n); return !!k && k.desde <= chapter; })) continue;
+    const names = (l: { nome: string }[]) => l.map((k) => k.nome).join(", ");
+    const known = kb.filter((k) => !k.desde || k.desde < chapter), now = kb.filter((k) => k.desde && k.desde === chapter);
+    const no = cast.filter((n) => { const k = who(n); return !k || k.desde > chapter; });
+    const rl = s.reader_learns == null ? null : Number(s.reader_learns);
+    const reader = s.status === "revelado" || (rl != null && rl < chapter) ? "O leitor já sabe."
+      : rl === chapter ? "O leitor descobre NESTE capítulo, na cena em que o roteiro mandar."
+      : `O leitor ainda NÃO sabe${rl == null ? " (sem capítulo marcado para descobrir)" : ` (só no cap. ${rl})`}: não conte nem insinue além do que o roteiro pede.`;
+    out.push([`- ${s.title}: ${s.truth}`, known.length && `Já sabem: ${names(known)}.`, now.length && `Descobre neste capítulo: ${names(now)}.`,
+      no.length && `Em cena e ainda NÃO sabem: ${no.join(", ")}.`, reader].filter(Boolean).join(" "));
+  }
+  return out.join("\n");
+}
+
+/** Os roteiros das cenas de um capítulo, em ordem, para quem revisa. */
+export async function chapterScript(outlineChapterId?: string | null) {
+  if (!outlineChapterId) return "";
+  const sc = await sql`SELECT number, title, brief FROM outline_scenes WHERE chapter_id = ${outlineChapterId} ORDER BY number`;
+  return sc.map((s) => `## Cena ${s.number}: ${s.title}\n${sceneBriefText(normalizeBrief(s.brief))}`).join("\n\n");
 }
 
 export async function promisesText(pid: string) {
