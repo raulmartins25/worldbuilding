@@ -48,12 +48,75 @@ const TYPE_PT: Record<string, string> = {
   religion: "religião", event: "evento", lore: "conhecimento", language: "idioma", note: "nota",
 };
 
-/** Bloco "o que o mundo sabe" das fichas: resumo, detalhes, atributos e relações entre elas. */
-export async function entityBrief(projectId: string, ids: string[], maxChars = 9000): Promise<string> {
+/** Texto corrido do corpo da ficha (títulos com "**", itens com "- "). */
+export function bodyText(n: unknown): string {
+  const walk = (x: any): string => {
+    if (!x || typeof x !== "object") return "";
+    const kids = () => (Array.isArray(x.content) ? x.content.map(walk).join("") : "");
+    switch (x.type) {
+      case "text": return String(x.text ?? "");
+      case "hardBreak": return "\n";
+      case "heading": { const t = kids().trim(); return t ? `**${t}**\n` : ""; }
+      case "paragraph": case "codeBlock": { const t = kids().trim(); return t ? `${t}\n` : ""; }
+      case "listItem": case "taskItem": { const t = kids().trim(); return t ? `- ${t}\n` : ""; }
+      default: return kids();
+    }
+  };
+  return walk(n).replace(/\n{2,}/g, "\n").trim();
+}
+
+/** Aviso que acompanha as fichas completas: elas contam o livro inteiro, e quem escreve ou revisa está num ponto dele. */
+export const FULL_ENTRY_NOTE =
+  "(As fichas trazem a história inteira, inclusive o que ainda vai acontecer, o que só o autor sabe e o que fica para outro livro. Elas servem para você não errar. " +
+  "Vale o que já é verdade neste ponto da história e o que o ponto de vista já sabe; o resto não aparece no texto nem como insinuação. " +
+  "Se a ficha e o roteiro da cena disserem coisas diferentes, vale o roteiro.)";
+
+const foldTxt = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+/** Fichas de consulta: o campo "usar_quando" da ficha traz palavras separadas por vírgula ("cerco, muralha, batalh*");
+ *  se uma delas aparece no texto, a ficha entra, mesmo sem ser citada pelo nome. */
+export async function triggeredEntries(projectId: string, text: string): Promise<string[]> {
+  const rows = await sql`SELECT id, metadata->>'usar_quando' AS w FROM entries
+    WHERE project_id = ${projectId} AND status <> 'archived' AND coalesce(metadata->>'usar_quando', '') <> '' ORDER BY importance DESC, title`;
+  const t = foldTxt(text);
+  return rows.filter((r) => String(r.w).split(/[,;\n]/).map((x) => foldTxt(x.trim())).filter((x) => x.replace("*", "").length >= 3).some((x) => {
+    const open = x.endsWith("*");
+    return new RegExp(`(?<![\\p{L}\\p{N}])${esc(open ? x.slice(0, -1) : x)}${open ? "" : "(?:s|es)?(?![\\p{L}\\p{N}])"}`, "u").test(t);
+  })).map((r) => r.id as string);
+}
+
+/** Fichas escolhidas para um pedido, em ordem de importância, e quais delas vão com o texto completo. */
+export interface EntryPick { ids: string[]; full: Set<string>; }
+
+/** Fichas de uma cena: quem está nela e o lugar (completas), as fichas de consulta e as coisas do mundo citadas (completas),
+ *  e os personagens que só são mencionados (resumidos). "around" é o capítulo em volta: dele só entram os lugares. */
+export async function sceneEntries(projectId: string, main: string, text: string, around = "", max = 30): Promise<EntryPick> {
+  const first = (await citedEntries(projectId, main)).map((c) => c.entry.id);
+  const trig = await triggeredEntries(projectId, `${main}\n${text}`);
+  const rest = (await citedEntries(projectId, text)).map((c) => c.entry);
+  const places = around ? (await citedEntries(projectId, around)).filter((c) => ["location", "region"].includes(c.entry.type)).slice(0, 2).map((c) => c.entry.id) : [];
+  const ids = [...new Set([...first, ...trig, ...places, ...rest.filter((e) => e.type !== "character").map((e) => e.id), ...rest.map((e) => e.id)])].slice(0, max);
+  const onlyNamed = new Set(rest.filter((e) => e.type === "character" && !first.includes(e.id) && !trig.includes(e.id)).map((e) => e.id));
+  return { ids, full: new Set(ids.filter((id) => !onlyNamed.has(id))) };
+}
+
+/** Fichas de regras do mundo (magia, religião, conhecimento, espécies, facções). Vão completas a magia e as fichas curtas;
+ *  as longas vão resumidas, porque entram completas entre as fichas da cena quando são citadas. */
+export async function ruleEntries(projectId: string, except: string[] = []): Promise<EntryPick> {
+  const rows = (await sql`
+    SELECT id, type::text AS type, body FROM entries WHERE project_id = ${projectId} AND status <> 'archived'
+      AND type IN ('magic_system', 'religion', 'lore', 'species', 'faction')
+    ORDER BY (status = 'canon') DESC, importance DESC, updated_at DESC LIMIT 20`).filter((r) => !except.includes(r.id as string));
+  return { ids: rows.map((r) => r.id as string), full: new Set(rows.filter((r) => r.type === "magic_system" || bodyText(r.body).length <= 1000).map((r) => r.id as string)) };
+}
+
+/** Bloco "o que o mundo sabe" das fichas, na ordem dos ids. As que estão em "full" levam também o texto da ficha.
+ *  Quando não cabe tudo, as últimas da lista vão resumidas, em vez de sumirem. */
+export async function entityBrief(projectId: string, ids: string[], maxChars = 9000, full?: Set<string>): Promise<string> {
   if (!ids.length) return "";
   const es = (await sql`
-    SELECT id, title, type::text AS type, aliases, summary, status::text AS status, metadata
-    FROM entries WHERE project_id = ${projectId} AND id = ANY(${ids}::uuid[])`) as unknown as IdxEntry[];
+    SELECT id, title, type::text AS type, aliases, summary, status::text AS status, metadata, body
+    FROM entries WHERE project_id = ${projectId} AND id = ANY(${ids}::uuid[])`) as unknown as (IdxEntry & { body: unknown })[];
   const attrs = await sql`SELECT entry_id, key, value, unit FROM attributes WHERE project_id = ${projectId} AND entry_id = ANY(${ids}::uuid[])`;
   const rels = await sql`
     SELECT r.source_id, r.target_id, r.type, r.label, s.title AS s_title, t.title AS t_title
@@ -65,14 +128,15 @@ export async function entityBrief(projectId: string, ids: string[], maxChars = 9
   const mechs = await mechanicsFor(es.filter((e) => RULE_TYPES.has(e.type)).map((e) => e.id));
   const order = new Map(ids.map((id, i) => [id, i]));
   es.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
-  const out: string[] = [];
-  let used = 0;
-  for (const e of es) {
+    // cada ficha em três tamanhos: só o resumo, com os campos, e com o texto completo
+  const levels = es.map((e) => {
+    const cut = full ? 1500 : 200;
     const lines = [`### ${e.title} (${TYPE_PT[e.type] ?? e.type}${e.status === "canon" ? ", canônico" : ""})`];
     if (e.aliases?.length) lines.push(`Também chamado de: ${e.aliases.join(", ")}`);
     if (e.summary) lines.push(e.summary.trim());
-    const md = Object.entries(e.metadata ?? {}).filter(([, v]) => v != null && String(v).trim());
-    if (md.length) lines.push(md.map(([k, v]) => `${k}: ${String(v).slice(0, 200)}`).join(" · "));
+    const min = lines.join("\n");
+    const md = Object.entries(e.metadata ?? {}).filter(([k, v]) => k !== "usar_quando" && v != null && String(v).trim());
+    if (md.length) lines.push(md.map(([k, v]) => `${k}: ${String(v).slice(0, cut)}`).join(" · "));
     const at = attrs.filter((a) => a.entry_id === e.id);
     if (at.length) lines.push(at.map((a) => `${a.key}: ${a.value ?? ""}${a.unit ? ` ${a.unit}` : ""}`).join(" · "));
     const rs = rels.filter((r) => r.source_id === e.id || r.target_id === e.id).slice(0, 8);
@@ -83,11 +147,20 @@ export async function entityBrief(projectId: string, ids: string[], maxChars = 9
     if (sn) lines.push(...senseLines(sn));
     const mc = mechs.get(e.id);
     if (mc) lines.push(...mechanicLines(mc));
-    const block = lines.join("\n");
-    if (used + block.length > maxChars) break;
-    out.push(block); used += block.length;
+    const mid = lines.join("\n");
+    const body = full?.has(e.id) ? bodyText(e.body) : "";
+    return body ? [min, mid, `${mid}\n${body}`] : [min, mid];
+  });
+  const pick: number[] = [];
+  let used = 0;
+  for (const l of levels) { if (used + l[0].length > maxChars) break; pick.push(0); used += l[0].length; }
+  for (const lv of [1, 2]) for (let i = 0; i < pick.length; i++) {
+    if (levels[i].length <= lv || pick[i] !== lv - 1) continue;
+    const more = levels[i][lv].length - levels[i][pick[i]].length;
+    if (used + more > maxChars) continue;
+    pick[i] = lv; used += more;
   }
-  return out.join("\n\n");
+  return pick.map((lv, i) => levels[i][lv]).join("\n\n");
 }
 
 /** Onde o trecho está: livro/capítulo/cena, ponto de vista, lugar, quando, resumo e o resumo do nó anterior. */
