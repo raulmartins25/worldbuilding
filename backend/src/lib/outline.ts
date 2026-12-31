@@ -14,7 +14,7 @@ export const DESFECHOS: Record<Exclude<Desfecho, "">, string> = {
   nao: "Não (falha)", nao_e: "Não, e… (falha e ainda piora)",
 };
 export interface SceneBrief {
-  titulo?: string; tipo_cena?: string; contexto?: string; falas_modelo?: string[]; pov?: string; local?: string; quando?: string; hora?: string; clima?: string; sentidos?: string; tempo_desde_anterior?: string;
+  titulo?: string; tipo_cena?: string; registro_luta?: string; contexto?: string; falas_modelo?: string[]; pov?: string; local?: string; quando?: string; hora?: string; clima?: string; sentidos?: string; tempo_desde_anterior?: string;
   presentes?: Present[];
   objetivo?: string; obstaculo?: string; em_jogo?: string; virada?: string; desfecho?: Desfecho; resultado?: string; saida?: string; gancho?: string;
   valor?: string; valor_inicio?: string; valor_fim?: string;
@@ -50,7 +50,7 @@ export function normalizeBrief(b: any): SceneBrief {
     quer: S(p.quer, 400), esconde: S(p.esconde, 400), itens: S(p.itens, 300),
   }));
   return {
-    titulo: S(b.titulo, 160), tipo_cena: S(b.tipo_cena, 120), contexto: S(b.contexto, 4000), falas_modelo: LIST(b.falas_modelo, 40), pov: S(b.pov, 120), local: S(b.local, 400), quando: S(b.quando, 300),
+    titulo: S(b.titulo, 160), tipo_cena: S(b.tipo_cena, 120), registro_luta: S(b.registro_luta, 800), contexto: S(b.contexto, 4000), falas_modelo: LIST(b.falas_modelo, 40), pov: S(b.pov, 120), local: S(b.local, 400), quando: S(b.quando, 300),
     hora: S(b.hora, 120), clima: S(b.clima, 300), sentidos: S(b.sentidos, 800), tempo_desde_anterior: S(b.tempo_desde_anterior, 600),
     presentes,
     objetivo: S(b.objetivo), obstaculo: S(b.obstaculo), em_jogo: S(b.em_jogo), virada: S(b.virada), desfecho: DESF(b.desfecho), resultado: S(b.resultado), saida: S(b.saida), gancho: S(b.gancho),
@@ -99,7 +99,7 @@ export function sceneBriefText(b: SceneBrief) {
   L.push("### Regras do mundo nesta cena");
   add("Regras (magia: custo, limite, como aparece na prosa)", b.regras_mundo); add("Termos do glossário", b.termos); add("Títulos e tratamento entre os presentes", b.tratamento);
   L.push("### Forma");
-  add("Tipo de cena", b.tipo_cena);
+  add("Tipo de cena", b.tipo_cena); add("Registro da luta (já escolhido: siga este)", b.registro_luta);
   add("Tamanho", b.palavras ? `cerca de ${b.palavras} palavras` : ""); add("Ritmo", b.ritmo); add("Proporção", b.proporcao); add("Regras de estilo que mais pesam aqui", b.estilo); add("Limites de conteúdo", b.limites);
   list("Ajustes marcados pelo autor ou pelo elenco", b.ajustes);
   if (b.estados_saida?.length || b.objetos?.length) {
@@ -129,7 +129,7 @@ export function chapterFormText(c: { target_words?: unknown; zoom?: unknown; ten
 }
 
 export interface OutlineCtx {
-  bible: string; arc: string; chapters: string; states: string; secrets: string; promises: string; characters: string; tamanho: string; world?: string;
+  bible: string; arc: string; chapters: string; states: string; secrets: string; promises: string; characters: string; tamanho: string; world?: string; guides?: string;
 }
 
 const ARCHITECT = "Você é o ARQUITETO de um romance em português do Brasil: cuida da estrutura. Use SÓ fatos DECIDIDOS da bíblia; se precisar de algo em aberto, proponha e marque \"(proposta)\". " +
@@ -163,7 +163,7 @@ const BRIEF_FORMAT = `{"titulo":"…","pov":"…","local":"lugar","quando":"data
 "saida":"como cada um sai","gancho":"…","batidas":[{"acao":"o que acontece","subtexto":"o que está por baixo e não é dito","sentidos":"um detalhe sensorial que ancora a batida"}],
 "momento":"…","subtrama":"…","tema":"…","pistas":["…"],"pagamentos":["…"],"revela":"informação nova para o leitor","nao_revelar":"o que ainda NÃO pode aparecer",
 "regras_mundo":"regras usadas: custo, limite, como aparece na prosa","termos":"termos do glossário usados","tratamento":"como os presentes se tratam (títulos)",
-"palavras":900,"ritmo":"…","proporcao":"diálogo/ação/descrição","estilo":"as regras de estilo que mais pesam nesta cena","limites":"limites de conteúdo que se aplicam",
+"tipo_cena":"nome do tipo, só se a cena for de um tipo com instrução do autor; senão vazio","registro_luta":"só em cena de luta: em que registro começa e, se trocar, com que gatilho e para qual","palavras":900,"ritmo":"…","proporcao":"diálogo/ação/descrição","estilo":"as regras de estilo que mais pesam nesta cena","limites":"limites de conteúdo que se aplicam",
 "estados_saida":[{"nome":"…","onde":"onde está ao fim da cena","fisico":"…","emocional":"…","itens":"o que carrega agora","sabe":"o que descobriu NESTA cena"}],
 "objetos":[{"objeto":"objeto importante","com":"quem está com ele","onde":"onde está"}]}`;
 
@@ -174,6 +174,7 @@ export function scenesMessages(cfg: AgentConfig, ctx: OutlineCtx, targets: strin
     "Forma do capítulo: respeite o tamanho, o ZOOM (panorâmico = resume tempo e cobre muito chão; equilibrado; close = quase tempo real, muito detalhe) e a TEMPERATURA (1 calmaria … 5 clímax) de cada capítulo ao dividir as cenas e escolher o ritmo.",
     "Continuidade cena a cena: preencha \"estados_saida\" de todos os presentes e \"objetos\" para os objetos importantes. O estado de ENTRADA de um personagem é o de SAÍDA da última cena em que ele apareceu (ferimento não some sem cura, objeto não muda de mão sem cena, ninguém esquece o que descobriu).",
     "Continuidade: o estado de cada personagem ao entrar numa cena é o estado em que saiu da anterior (ferimentos, cansaço, magia gasta, objetos, posição); ninguém sabe o que ainda não descobriu; revele segredos só no capítulo marcado; plante e pague as promessas nos capítulos marcados; respeite o custo e o limite da magia e o tratamento entre os personagens.",
+    ctx.guides ? `Tipos de cena com instrução do autor: quando uma cena for de um dos tipos abaixo, escreva o nome do tipo em "tipo_cena" (ex.: "luta" para briga, duelo, batalha, emboscada ou violência entre pessoas; NÃO para cena que só fala de luta). Em cena de luta, escolha o registro pelos gatilhos da instrução e escreva em "registro_luta" (ex.: "Começa Cinematográfica; passa a Crua quando o corredor fecha"), com no máximo 2 trocas, e varie o registro principal entre lutas próximas.\n\n${ctx.guides}` : "",
     `Também devolva o estado de cada personagem importante no FIM de cada capítulo roteirizado.`,
     `${JSON_ONLY} Formato: {"capitulos":[{"numero":3,"cenas":[${BRIEF_FORMAT}]}],"estados_fim":[{"capitulo":3,"personagem":"…","onde":"…","fisico":"…","emocional":"…","poder":"…","itens":"…","sabe":"o que descobriu até aqui"}],${CHECKS}}`,
     cfg.instructions ? `## Instruções extras do autor\n${cfg.instructions}` : ""].filter(Boolean).join("\n\n");
