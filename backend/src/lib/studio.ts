@@ -3,6 +3,7 @@
 import type { AgentConfig } from "./agentRunner";
 import { JSON_ONLY } from "./jsonAgent";
 import type { CacheTtl, ChatMsg } from "./openai";
+import { REGISTERS } from "./combat";
 import { PHASES, SECTIONS, DEFAULT_STYLE_RULES, type Phase } from "./studioCatalog";
 
 export interface BibleItem {
@@ -39,6 +40,8 @@ export interface ConductorCtx {
   phasesDone: string[]; kickoff?: boolean; names: string[]; outline?: string; structures?: string;
   /** retrato da bíblia (muda pouco: vai no trecho em cache) e o que mudou depois dele (vai no fim, sem cache) */
   snapshot: string; delta: string;
+  /** a fase de voz já foi fechada sem falar das lutas (tópico criado depois) */
+  askCombat?: boolean;
 }
 
 /** Itens que mudaram depois do retrato da bíblia, no mesmo formato do retrato. */
@@ -83,6 +86,7 @@ export function conductorSystem(cfg: AgentConfig, ctx: ConductorCtx) {
 - Não regrave o que já está igual na bíblia.`,
     `## Ferramentas (campo "ferramenta", opcional; use no máximo uma por resposta)
 - {"nome":"amostras","cena":"descrição da cena a escrever"}: o Escritor escreve a cena em 3 estilos diferentes para o autor escolher. Use no começo da fase de voz.
+- {"nome":"amostras","tipo":"luta","cena":"uma luta que este livro teria: quem, onde, com que armas e o que está em jogo"}: o Escritor escreve a mesma luta nos 3 registros de combate (Crua, Cinematográfica e Por dentro). Use no tópico "Cenas de luta" {estilo.combate}.
 - {"nome":"nomes","tipo":"pessoas|famílias|lugares|instituições|termos","cultura":"opcional","quantidade":8}: o Linguista sugere nomes que seguem as regras do mundo e não se parecem com os já usados.
 - {"nome":"arquiteto","camada":"arco|capitulos|cenas","estrutura":"chave da estrutura (camada arco)","quantidade":24,"capitulos":[1,2,3],"instrucao":"pedido do autor"}: o Arquiteto trabalha em segundo plano (leva alguns minutos) e o resultado aparece na tela Roteiro, onde o autor aprova. Uma camada só depois da anterior aprovada.
 - {"nome":"elenco","foco":"opcional"}: o Diretor de elenco procura buracos no elenco e sugere personagens completos, com onde cada um aparece. Use quando o esqueleto existir ou quando o autor pedir.
@@ -114,6 +118,7 @@ function conductorNow(ctx: ConductorCtx) {
     `Tópicos da fase "${ctx.phase.title}":\n${phaseGuide(ctx.phase, ctx.covered)}`,
     ctx.delta ? `### Mudanças na bíblia desde o retrato (valem mais que o retrato)\n${ctx.delta}` : "",
     ctx.names.length ? `### Nomes já usados (evite parecidos)\n${ctx.names.join(", ")}` : "",
+    ctx.askCombat ? "### Falta decidir, de uma fase já fechada\nCenas de luta {estilo.combate}: o autor ainda não disse como são as lutas do livro. Pergunte na primeira pausa da conversa, sem atropelar o assunto atual, e sempre antes de pedir o roteiro de cenas ao Arquiteto. Mostre os três registros com a ferramenta \"amostras\" e \"tipo\":\"luta\", e grave começando por \"Registro principal: …\". Se o livro não tem lutas, grave \"Sem cenas de luta.\"." : "",
     ctx.outline ? `### Estrutura até agora (tela Roteiro)\n${ctx.outline}` : "",
     `### Modo atual: ${ctx.mode === "proposta" ? "PROPOSTA PRONTA" : "ENTREVISTA"}`,
     ctx.kickoff ? "### Agora\nA fase atual acabou de começar. Abra a fase em 1 ou 2 frases (o que vamos decidir e por quê) e faça a primeira pergunta." : "",
@@ -149,13 +154,25 @@ export function samplesMessages(cfg: AgentConfig, digest: string, scene: string)
   return [{ role: "system" as const, content: system }, { role: "user" as const, content: `## Bíblia\n${digest}\n\n## Cena a escrever\n${scene}` }];
 }
 
+/** O Escritor escreve a mesma luta nos três registros de combate, para o autor escolher como são as lutas do livro. */
+export function combatSamplesMessages(cfg: AgentConfig, digest: string, scene: string) {
+  const system = [
+    "Você é o ESCRITOR de um livro de ficção em português do Brasil. Escreva a MESMA luta em 3 registros, para o autor escolher como são as lutas do livro. Os mesmos fatos nas três: quem luta, onde, com que armas e como acaba. Só o registro muda.",
+    `Os registros, nesta ordem e com estes rótulos:\n${REGISTERS.map((r) => `- ${r.rotulo}: ${r.como}.`).join("\n")}`,
+    "Cada versão: 180 a 260 palavras, prosa pronta (sem títulos dentro do texto, sem notas, sem comentários), na voz já escolhida para o livro. Não misture registros. Use só os fatos da bíblia e da cena; invente apenas detalhes pequenos. Nada de \"a adrenalina subiu\", \"o tempo pareceu parar\" ou \"o instinto assumiu\". Respeite os limites de conteúdo do autor.",
+    `${JSON_ONLY} Formato: {"amostras":[{"rotulo":"Crua","como":"o que o autor ganha e perde com este registro, em 1 frase","texto":"…"},{"rotulo":"Cinematográfica","como":"…","texto":"…"},{"rotulo":"Por dentro","como":"…","texto":"…"}]}`,
+    cfg.instructions ? `## Instruções extras do autor\n${cfg.instructions}` : "",
+  ].filter(Boolean).join("\n\n");
+  return [{ role: "system" as const, content: system }, { role: "user" as const, content: `## Bíblia\n${digest}\n\n## Luta a escrever\n${scene}` }];
+}
+
 const FICHA = `{"tipo":"character|location|region|faction|item|magic_system|species|creature|deity|religion|event|lore|language","titulo":"…","resumo":"2 a 4 frases","detalhes":{"campo":"valor"},"apelidos":["…"]}`;
 const MATERIALIZE: Record<string, string> = {
   intencao: `Monte o bloco "guia" com a intenção do livro em tópicos curtos e acionáveis para escritores e revisores: gênero e subgênero, leitor, tamanho, tom (escala, humor, linguagem dos diálogos), LIMITES DE CONTEÚDO (o que pode, o que não pode, o que só com propósito), língua e registro, referências e o que evitar delas. Sem fichas.
 Formato: {"guia":"- …\\n- …","fichas":[]}`,
   nucleo: `Monte (1) o bloco "guia" com a premissa em tópicos (logline, tema e motivos, tipo de final) e (2) fichas: "Premissa e tema" (lore; resumo = logline; detalhes: sinopse_curta, sinopse_ampla, protagonista, desejo, necessidade, incidente, obstaculo, antagonista, em_jogo, final, tema, motivos) e uma ficha "lore" por segredo ou reviravolta (detalhes: segredo, quem_sabe, quando_o_leitor_descobre). Se protagonista e antagonista já tiverem nome, crie também as fichas "character" básicas deles.
 Formato: {"guia":"- …","fichas":[${FICHA}],"relacoes":[{"de":"título","para":"título","tipo":"inimigo_de|aliado_de"}]}`,
-  voz: `Monte o bloco "guia" com a voz do livro: ponto de vista e POVs, tempo verbal, ritmo, referência de prosa e tamanho do capítulo. NÃO inclua as regras de estilo (estilo.regra.*): elas já valem como "Regras aprendidas" para todos os agentes. No fim, a amostra escolhida como referência de voz, entre aspas. Sem fichas.
+  voz: `Monte o bloco "guia" com a voz do livro: ponto de vista e POVs, tempo verbal, ritmo, referência de prosa e tamanho do capítulo. NÃO inclua as regras de estilo (estilo.regra.*): elas já valem como "Regras aprendidas" para todos os agentes; nem as cenas de luta (estilo.combate): elas viram a Diretriz de combate. No fim, a amostra escolhida como referência de voz, entre aspas. Sem fichas.
 Formato: {"guia":"- …","fichas":[]}`,
   mundo: `Monte (1) o bloco "guia" com as regras de nomenclatura e fala (sonoridade, nomes de pessoas e famílias, títulos e tratamento, como se formam nomes de lugares e instituições, palavras proibidas, vocabulário do narrador) e COMO A MAGIA APARECE NA PROSA (o que se vê, ouve, sente; palavras boas; frases de exemplo; o que nunca fazer); (2) fichas: visão geral do mundo (lore), o sistema de magia (magic_system: fonte, tipos, preço, limite, o que não faz, ativação, força, sociedade, na_prosa), lugares (location/region, com a paleta: sons, cheiros, luz), facções e poderes (faction), ameaças (creature/faction), "Glossário" (lore; detalhes termo: significado), "Títulos e tratamentos" (lore), "Calendário e datas" (lore; ano atual, datas da história de fundo, idades-base).
 Formato: {"guia":"- …","fichas":[${FICHA}],"relacoes":[{"de":"título","para":"título","tipo":"governa|pertence_a|contem|inimigo_de|aliado_de"}]}`,
