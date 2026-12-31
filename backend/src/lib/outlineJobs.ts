@@ -1,6 +1,7 @@
 // Tarefas em segundo plano da estrutura: o Arquiteto (arco, capítulos, cenas) e o Diretor de elenco.
 // Também monta o contexto (bíblia decidida, arco, capítulos, estado, segredos, promessas) que esses agentes recebem.
 import { noOpenHandoff } from "./handoff";
+import { sceneTypeCatalog } from "./storyContext";
 import { worldDigest } from "./world";
 import { sql } from "../db/raw";
 import { agentConfig } from "./agentRunner";
@@ -145,7 +146,7 @@ export async function outlineCtx(pid: string, firstChapter = 1): Promise<Outline
     bible: bibleDigest(items, 45000), arc: arcText(await arcRow(pid)), chapters: await chaptersText(pid),
     states: await statesBefore(pid, firstChapter), secrets: await secretsText(pid), promises: await promisesText(pid),
     characters: chars.map((c) => `- ${c.title}${c.summary ? `: ${String(c.summary).slice(0, 300)}` : ""}`).join("\n"), tamanho: tam,
-    world: await worldDigest(pid, 9000),
+    world: await worldDigest(pid, 9000), guides: await sceneTypeCatalog(pid),
   };
 }
 
