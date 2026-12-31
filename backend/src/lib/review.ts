@@ -1,6 +1,6 @@
 // Sala de Revisão: contexto de cada revisor, prompts, contagem automática de repetições,
 // leitura da resposta (JSON) e ancoragem de cada comentário no trecho exato do texto.
-import { chapterScript, continuityFor } from "./outlineJobs";
+import { chapterEdges, chapterScript, continuityFor, type ChapterEdges } from "./outlineJobs";
 import { sql } from "../db/raw";
 import { citedEntries, entityBrief, FULL_ENTRY_NOTE, ruleEntries, triggeredEntries } from "./storyContext";
 import { echoReport } from "./dialogue";
@@ -19,6 +19,8 @@ export interface ReviewContext {
   characters: string;       // só personagens citados (para o revisor de diálogo)
   rules: string;            // fichas de regras do mundo (magia, religião, conhecimento, espécies)
   script?: string;          // roteiro aprovado das cenas (quando o capítulo vem da Estrutura)
+  edges?: ChapterEdges;     // como acaba o capítulo anterior e como começa o seguinte (roteiro)
+  prevEnd?: string;         // as últimas linhas do capítulo anterior, já escritas
   story?: string;           // continuidade registrada na Estrutura (estado, segredos, promessas, o que não revelar)
 }
 
@@ -85,6 +87,7 @@ export async function loadReviewContext(projectId: string, nodeId: string): Prom
 
   return {
     story, script: await chapterScript((oc?.id as string) ?? null),
+    edges: n.kind === "scene" ? undefined : await chapterEdges(projectId, (oc?.id as string) ?? null),
     nodeId, title: n.title, kind: kindPt, text, words: Number(n.word_count ?? 0), where,
     previous, next: nx ? `- ${nx.title}: ${String(nx.summary).trim().slice(0, 1200)}` : "",
     cited: await entityBrief(projectId, pick.cited.ids, ENTRY_MAX, pick.cited.full),
@@ -246,6 +249,13 @@ const SCRIPT_CHECK: Partial<Record<ReviewAgent, string>> = {
   structure: "Confira cena por cena: o objetivo e o obstáculo aparecem? A VIRADA acontece de verdade? O resultado e o gancho são os do roteiro? O TOM combina com a situação (medo, violência, luto, alívio)? Diga qual cena falhou e o que faltou. Tom errado ou virada ausente tem gravidade alta.",
 };
 
+const EDGE_CHECK = "Confira a passagem entre os capítulos. Abertura: o primeiro parágrafo diz com quem estamos, onde e quanto tempo passou? Se a história volta no tempo ou corre junto com o capítulo anterior, isso fica claro logo no começo? " +
+  "O capítulo abre com fala (não pode)? Continua a cena anterior como se não houvesse corte? Fecho: acaba no gancho do roteiro, dentro da cena, sem frase bonita, moral ou resumo? O fim combina com o começo do próximo, sem repetir nem adiantar? " +
+  "Leitor perdido no tempo ou no lugar e abertura com fala têm gravidade alta.";
+
+/** O texto começa com uma fala (travessão ou aspas)? */
+export const opensWithSpeech = (text: string) => /^\s*(?:[—–-]\s*\S|["“«])/u.test(text);
+
 export function buildPrompt(agent: ReviewAgent, ctx: ReviewContext, author: string) {
   const r = ROLE[agent];
   const system = [r.intro, FORMAT(r.max, r.sug), author].filter(Boolean).join("\n\n");
@@ -258,6 +268,9 @@ export function buildPrompt(agent: ReviewAgent, ctx: ReviewContext, author: stri
     !!ctx.story && `## Continuidade registrada na Estrutura\n${ctx.story}`);
   if (agent === "dialogue") blocks.push(ctx.characters && `## Personagens citados\n${FULL_ENTRY_NOTE}\n\n${ctx.characters}`, `## Ecos detectados automaticamente\n${echoReport(ctx.text)}`);
   if (agent === "critic") blocks.push(ctx.previous && `## O que aconteceu antes (resumos)\n${ctx.previous.slice(-3000)}`);
+  if (agent === "structure" && ctx.kind === "capítulo") blocks.push(`## Abertura e fecho do capítulo\n${EDGE_CHECK}`,
+    !!ctx.edges?.start && `### Quando este capítulo começa\n${ctx.edges.start}`, !!ctx.edges?.prev && `### Como acaba o capítulo anterior, no roteiro\n${ctx.edges.prev}`,
+    !!ctx.prevEnd && `### Últimas linhas do capítulo anterior\n…${ctx.prevEnd}`, !!ctx.edges?.next && `### Como começa o próximo capítulo, no roteiro\n${ctx.edges.next}`);
   if (agent === "structure") blocks.push(ctx.previous && `## O que aconteceu antes (resumos)\n${ctx.previous}`, ctx.next && `## O que vem depois\n${ctx.next}`);
   if (agent === "repetition") blocks.push(`## Contagem automática\n${repetitionReport(ctx.text)}`);
   blocks.push(`## TEXTO A REVISAR (${ctx.kind} "${ctx.title}")\n${ctx.text}`);
