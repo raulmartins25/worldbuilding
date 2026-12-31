@@ -2,7 +2,7 @@
 // e depois da aprovação o Arquivista. Cada etapa roda em segundo plano e grava o andamento em chapter_jobs.
 import { sql } from "../db/raw";
 import { agentConfig, authorBlock, runAgent, type AgentConfig } from "./agentRunner";
-import { citedEntries, entityBrief, FULL_ENTRY_NOTE, ruleEntries, sceneEntries } from "./storyContext";
+import { citedEntries, entityBrief, FULL_ENTRY_NOTE, ruleEntries, sceneEntries, sceneGuides } from "./storyContext";
 import { beatLine, normalizeBrief, sceneBriefText, type SceneBrief } from "./outline";
 import { chapterEdges, chapterScript, continuityFor, type ChapterEdges, promisesText, secretsForScene, secretsText, statesBefore } from "./outlineJobs";
 import { MODELS } from "./agents";
@@ -142,6 +142,7 @@ interface Bible {
   previous: string; tail: string; tailTitle: string; entities: string; rules: string; where: string;
   missingSummaries: { id: string; title: string; text: string }[]; chapterIndex: number;
   secrets?: string; states?: string;   // só o que envolve quem está em cena
+  guides?: string;                     // instruções do autor para o tipo da cena (ex.: luta)
   edges?: ChapterEdges; openings: string;   // pontas do capítulo no roteiro; como abriram os últimos capítulos escritos
 }
 
@@ -222,7 +223,7 @@ export async function sceneBible(projectId: string, bible: Bible, plan: Plan, i:
   const cast = await castOf(projectId, people);
   const states = (await statesBefore(projectId, chapter)).split("\n").filter((l) => cast.some((n) => l.startsWith(`- ${n} (`))).join("\n");
   return {
-    ...bible, states, secrets: await secretsForScene(projectId, chapter, cast),
+    ...bible, states, guides: await sceneGuides(projectId, [{ n: i + 1, tipo: r?.tipo_cena }]), secrets: await secretsForScene(projectId, chapter, cast),
     entities: await entityBrief(projectId, pick.ids, ENTRY_MAX, pick.full),
     rules: await entityBrief(projectId, rules.ids, RULES_MAX, rules.full),
   };
@@ -300,6 +301,7 @@ export function writerMessages(cfg: AgentConfig, bible: Bible, brief: Brief, pla
     "Vocabulário: só palavras e objetos que existem no nível de tecnologia e na cultura deste mundo; nada de anacronismos (máquinas, unidades, expressões e objetos de outra época).",
     `Tamanho: cerca de ${c.palavras ?? Math.round(brief.words / plan.cenas.length)} palavras.`,
     authorBlock(cfg),
+    bible.guides && `## Instruções do autor para este tipo de cena\nQuando disserem coisa diferente das regras gerais, valem estas. O que o roteiro desta cena pedir em "Regras de estilo que mais pesam aqui" vale mais ainda.\n\n${bible.guides}`,
   ].filter(Boolean).join("\n\n");
   const user = [
     bible.entities && `## Fichas do mundo\n${FULL_ENTRY_NOTE}\n\n${bible.entities}`,
@@ -344,6 +346,7 @@ export function editorMessages(cfg: AgentConfig, bible: Bible, brief: Brief, pla
     "Produza a versão final: aplique as observações procedentes (continuidade e regras do mundo têm prioridade), melhore prosa e diálogos onde apontado, " +
     "corrija gramática, corte repetições e clichês. Ignore observações que você julgar erradas. Preserve a trama, a voz do autor, os acontecimentos do plano e o tamanho (±10%). Não acrescente acontecimentos. " +
     "O capítulo abre situando o leitor (com quem está, onde e quanto tempo passou), com narração e nunca com fala, e acaba no gancho: não acrescente frase de fecho.",
+    bible.guides && `## Instruções do autor para tipos de cena\nAs cenas indicadas foram escritas nestes registros. Preserve o registro de cada bloco: não suavize, não uniformize e não enfeite. Corrija o que descumprir a instrução.\n\n${bible.guides}`,
     `Formato: primeiro o capítulo completo (sem título, sem Markdown, *itálico* permitido, "* * *" entre cenas, parágrafos separados por linha em branco). ` +
     `Depois, numa linha sozinha, ${NOTES_SEP} e de 3 a 8 tópicos curtos (começando com "- ") dizendo o que você mudou e o que ficou para o autor decidir.`,
     authorBlock(cfg),
@@ -511,6 +514,7 @@ export async function runWriting(jobId: string) {
     const bible = await buildBible(job.project_id, job.book_id, job.after_node_id, `${job.brief.goal}\n${planToText(plan)}`, job.brief.povTitle);
     const chapter = await chapterNumber(job.brief.outlineChapterId, bible);
     bible.edges = await chapterEdges(job.project_id, job.brief.outlineChapterId);
+    const guides = await sceneGuides(job.project_id, plan.cenas.map((c, i) => ({ n: i + 1, tipo: c.roteiro?.tipo_cena })));
     // ── Escritor
     const wcfg = await agentConfig(job.project_id, "writer");
     await setStep(jobId, "writer", { status: "running", model: wcfg.model, done: 0, total: plan.cenas.length, error: null });
@@ -549,7 +553,7 @@ export async function runWriting(jobId: string) {
       characters: await entityBrief(job.project_id, pick.chars, CHARS_MAX, pick.cited.full),
       rules: await entityBrief(job.project_id, pick.rules.ids, RULES_MAX, pick.rules.full),
       script: await chapterScript(job.brief.outlineChapterId),
-      edges: bible.edges, prevEnd: bible.tail.slice(-1200),
+      guides, edges: bible.edges, prevEnd: bible.tail.slice(-1200),
       story: await continuityFor(job.project_id, chapter, job.brief.outlineChapterId ?? null),
     };
     const norm = normMap(plain);
@@ -602,7 +606,7 @@ export async function runWriting(jobId: string) {
       await setStep(jobId, "chief_editor", { status: "running", model: ecfg.model });
       await sql`UPDATE chapter_jobs SET step = 'Editor-chefe preparando a versão final' WHERE id = ${jobId}`;
       const words = countWords(plain);
-      const r = await runAgent(ecfg, editorMessages(ecfg, { ...bible, secrets: await secretsForScene(job.project_id, chapter, await castOf(job.project_id, planToText(plan))) }, job.brief, plan, draft, items), { ...meta, action: "edit", maxTokens: Math.min(32000, Math.round(words * 2.6) + 3000) });
+      const r = await runAgent(ecfg, editorMessages(ecfg, { ...bible, guides, secrets: await secretsForScene(job.project_id, chapter, await castOf(job.project_id, planToText(plan))) }, job.brief, plan, draft, items), { ...meta, action: "edit", maxTokens: Math.min(32000, Math.round(words * 2.6) + 3000) });
       await addCost(jobId, r.costUsd);
       const out = splitEditor(r.text);
       if (countWords(out.text) >= words * 0.5) { final = out.text; notes = out.notes; }
