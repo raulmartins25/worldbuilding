@@ -189,14 +189,14 @@ const FIELDS: [string, string, "text" | "list" | "desfecho" | "beats"][] = [
   ["momento", "Momento da estrutura", "text"], ["subtrama", "Subtrama", "text"], ["tema", "Tema", "text"], ["pistas", "Pistas a plantar", "list"], ["pagamentos", "Promessas a pagar", "list"],
   ["revela", "O leitor descobre", "text"], ["nao_revelar", "NÃO revelar ainda", "text"],
   ["regras_mundo", "Regras do mundo", "text"], ["termos", "Termos do glossário", "text"], ["tratamento", "Títulos e tratamento", "text"],
-  ["tipo_cena", "Tipo de cena (ex.: luta)", "text"], ["palavras", "Palavras", "text"], ["ritmo", "Ritmo", "text"], ["proporcao", "Proporção", "text"], ["estilo", "Regras de estilo", "text"], ["limites", "Limites de conteúdo", "text"], ["ajustes", "Ajustes marcados", "list"],
+  ["tipo_cena", "Tipo de cena (ex.: luta)", "text"], ["registro_luta", "Registro da luta (Crua, Cinematográfica, Por dentro)", "text"], ["palavras", "Palavras", "text"], ["ritmo", "Ritmo", "text"], ["proporcao", "Proporção", "text"], ["estilo", "Regras de estilo", "text"], ["limites", "Limites de conteúdo", "text"], ["ajustes", "Ajustes marcados", "list"],
 ];
 const GROUPS: [string, string[]][] = [
   ["Onde e quando", ["pov", "local", "quando", "hora", "clima", "sentidos", "tempo_desde_anterior"]],
   ["Dramaturgia", ["objetivo", "obstaculo", "em_jogo", "virada", "desfecho", "resultado", "valor", "valor_inicio", "valor_fim", "saida", "gancho", "batidas"]],
   ["Função na trama", ["momento", "subtrama", "tema", "pistas", "pagamentos", "revela", "nao_revelar"]],
   ["Regras do mundo", ["regras_mundo", "termos", "tratamento"]],
-  ["Forma", ["tipo_cena", "palavras", "ritmo", "proporcao", "estilo", "limites", "ajustes"]],
+  ["Forma", ["tipo_cena", "registro_luta", "palavras", "ritmo", "proporcao", "estilo", "limites", "ajustes"]],
 ];
 const P_FIELDS: [keyof Present, string][] = [["fisico", "corpo"], ["emocional", "emoção"], ["quer", "quer"], ["esconde", "esconde"], ["sabe", "sabe"], ["nao_sabe", "não sabe"], ["itens", "itens"]];
 
