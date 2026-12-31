@@ -99,6 +99,22 @@ export async function sceneGuides(projectId: string, scenes: { n: number; tipo?:
   }).filter(Boolean).join("\n\n");
 }
 
+/** Todos os tipos de cena que têm instrução do autor neste mundo (para o Arquiteto marcar as cenas). */
+export async function sceneTypeCatalog(projectId: string): Promise<string> {
+  const rows = await sql`SELECT title, body, metadata->>'tipo_de_cena' AS t FROM entries
+    WHERE project_id = ${projectId} AND status <> 'archived' AND coalesce(metadata->>'tipo_de_cena', '') <> '' ORDER BY importance DESC, title`;
+  return rows.map((r) => `### Tipo "${String(r.t).trim()}" — ${r.title}\n${bodyText(r.body)}`).join("\n\n");
+}
+
+/** Instruções por tipo de cena que valem no capítulo (ou cena) do manuscrito onde o autor está. */
+export async function nodeGuides(projectId: string, nodeId?: string | null): Promise<string> {
+  if (!nodeId) return "";
+  const rows = await sql`SELECT s.number, s.brief->>'tipo_cena' AS tipo FROM manuscript_nodes n
+    JOIN outline_chapters c ON c.project_id = n.project_id AND c.node_id IN (n.id, n.parent_id) JOIN outline_scenes s ON s.chapter_id = c.id
+    WHERE n.id = ${nodeId} AND n.project_id = ${projectId} ORDER BY s.number`;
+  return rows.length ? sceneGuides(projectId, rows.map((r) => ({ n: Number(r.number), tipo: r.tipo as string | null }))) : "";
+}
+
 /** Fichas escolhidas para um pedido, em ordem de importância, e quais delas vão com o texto completo. */
 export interface EntryPick { ids: string[]; full: Set<string>; }
 
