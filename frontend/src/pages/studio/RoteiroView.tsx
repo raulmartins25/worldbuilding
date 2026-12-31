@@ -189,7 +189,7 @@ const FIELDS: [string, string, "text" | "list" | "desfecho" | "beats"][] = [
   ["momento", "Momento da estrutura", "text"], ["subtrama", "Subtrama", "text"], ["tema", "Tema", "text"], ["pistas", "Pistas a plantar", "list"], ["pagamentos", "Promessas a pagar", "list"],
   ["revela", "O leitor descobre", "text"], ["nao_revelar", "NÃO revelar ainda", "text"],
   ["regras_mundo", "Regras do mundo", "text"], ["termos", "Termos do glossário", "text"], ["tratamento", "Títulos e tratamento", "text"],
-  ["tipo_cena", "Tipo de cena (ex.: luta)", "text"], ["registro_luta", "Registro da luta (Crua, Cinematográfica, Por dentro)", "text"], ["palavras", "Palavras", "text"], ["ritmo", "Ritmo", "text"], ["proporcao", "Proporção", "text"], ["estilo", "Regras de estilo", "text"], ["limites", "Limites de conteúdo", "text"], ["ajustes", "Ajustes marcados", "list"],
+  ["tipo_cena", "Tipo de cena (ex.: luta, medo)", "text"], ["registro_luta", "Registro da cena (conforme a diretriz do tipo)", "text"], ["palavras", "Palavras", "text"], ["ritmo", "Ritmo", "text"], ["proporcao", "Proporção", "text"], ["estilo", "Regras de estilo", "text"], ["limites", "Limites de conteúdo", "text"], ["ajustes", "Ajustes marcados", "list"],
 ];
 const GROUPS: [string, string[]][] = [
   ["Onde e quando", ["pov", "local", "quando", "hora", "clima", "sentidos", "tempo_desde_anterior"]],
