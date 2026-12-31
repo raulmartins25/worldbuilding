@@ -60,22 +60,26 @@ export function QuestionCard({ q, active, onSend, onOther }: { q: Question; acti
   );
 }
 
-export function SamplesCard({ samples, active, onSend }: { samples: Sample[]; active: boolean; onSend: (text: string, kind: SendKind, attach?: string) => void }) {
+export function SamplesCard({ samples, kind, active, onSend }: { samples: Sample[]; kind?: string; active: boolean; onSend: (text: string, kind: SendKind, attach?: string) => void }) {
   const [mix, setMix] = useState<number[]>([]);
+  const fight = kind === "luta";
   const att = (idx: number[]) => idx.map((i) => `[Amostra ${L(i)} — ${samples[i].rotulo}]\n${samples[i].texto}`).join("\n\n");
   return (
     <div className="st-samples">
-      <div className="st-q-what">Escolha a voz do livro</div>
+      <div className="st-q-what">{fight ? "Escolha como são as lutas do livro" : "Escolha a voz do livro"}</div>
       {samples.map((s, i) => (
         <div key={i} className="st-sample">
           <div className="st-sample-head">
             <b>{L(i)}. {s.rotulo}</b> <span className="muted">{s.como}</span>
-            {active && <label className="st-mix"><input type="checkbox" checked={mix.includes(i)} onChange={(e) => setMix(e.target.checked ? [...mix, i].slice(-2) : mix.filter((x) => x !== i))} /> misturar</label>}
+            {active && !fight && <label className="st-mix"><input type="checkbox" checked={mix.includes(i)} onChange={(e) => setMix(e.target.checked ? [...mix, i].slice(-2) : mix.filter((x) => x !== i))} /> misturar</label>}
           </div>
           <p>{s.texto}</p>
-          {active && <button className="primary" onClick={() => onSend(`Escolho a amostra ${L(i)} (${s.rotulo}).`, "sample", att([i]))}><IconCheck size={14} /> Escolher esta</button>}
+          {active && <button className="primary" onClick={() => onSend(fight ? `Nas lutas, o registro principal é ${s.rotulo}.` : `Escolho a amostra ${L(i)} (${s.rotulo}).`, "sample", att([i]))}><IconCheck size={14} /> Escolher esta</button>}
         </div>
       ))}
+      {active && fight && (
+        <button className="primary" onClick={() => onSend("Quero os três registros, trocando conforme o momento da luta.", "sample")}>Usar os três, conforme o momento</button>
+      )}
       {active && mix.length === 2 && (
         <button className="primary" onClick={() => onSend(`Quero uma mistura das amostras ${L(mix[0])} e ${L(mix[1])}.`, "sample", att(mix))}>Misturar {L(mix[0])} e {L(mix[1])}</button>
       )}
