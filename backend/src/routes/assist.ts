@@ -5,7 +5,7 @@ import { z } from "zod";
 import { sql } from "../db/raw";
 import { httpError, requireProject } from "../lib/guard";
 import { agentConfig, authorBlock, runAgent } from "../lib/agentRunner";
-import { citedEntries, entityBrief, nodeContext } from "../lib/storyContext";
+import { citedEntries, entityBrief, nodeContext, nodeGuides } from "../lib/storyContext";
 import { MODELS } from "../lib/agents";
 
 const ACTIONS = {
@@ -70,6 +70,7 @@ export async function assistRoutes(app: FastifyInstance) {
     const cited = await citedEntries(pid, `${b.before.slice(-3000)}\n${b.text}\n${b.after}`);
     const ids = [...new Set([where.povId, where.locationId, ...cited.map((c) => c.entry.id)].filter(Boolean) as string[])].slice(0, 14);
     const brief = await entityBrief(pid, ids);
+    const guides = b.action === "fix" ? "" : await nodeGuides(pid, b.nodeId);
 
     const system = [
       "Você é um coautor literário experiente trabalhando no manuscrito de um romance em português do Brasil.",
@@ -81,6 +82,7 @@ export async function assistRoutes(app: FastifyInstance) {
       "- Responda SOMENTE com o texto final, sem comentários, títulos, aspas em volta ou Markdown. Separe parágrafos com uma linha em branco.",
       b.action === "variants" ? `- Separe as 3 versões com uma linha contendo apenas ${SEP}.` : "",
       authorBlock(b.action === "fix" ? { ...cfg, dialogueRule: false, learnedRules: "", styleExtras: "" } : cfg), // corrigir português não mexe no estilo
+      guides && `\n## Instruções do autor para tipos de cena deste capítulo\nSiga-as só se o trecho for de um destes tipos (ex.: uma luta) e mantenha o registro em que ele está, salvo pedido do autor.\n\n${guides}`,
     ].filter(Boolean).join("\n");
 
     const user = [
