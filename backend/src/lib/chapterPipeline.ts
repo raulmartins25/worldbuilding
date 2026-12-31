@@ -4,12 +4,12 @@ import { sql } from "../db/raw";
 import { agentConfig, authorBlock, runAgent, type AgentConfig } from "./agentRunner";
 import { citedEntries, entityBrief, FULL_ENTRY_NOTE, ruleEntries, sceneEntries } from "./storyContext";
 import { beatLine, normalizeBrief, sceneBriefText, type SceneBrief } from "./outline";
-import { chapterScript, continuityFor, promisesText, secretsForScene, secretsText, statesBefore } from "./outlineJobs";
+import { chapterEdges, chapterScript, continuityFor, type ChapterEdges, promisesText, secretsForScene, secretsText, statesBefore } from "./outlineJobs";
 import { MODELS } from "./agents";
 import { activeBanned, scanBanned } from "./voice";
 import { runJsonAgent } from "./jsonAgent";
 import {
-  buildPrompt, CHARS_MAX, ENTRY_MAX, reviewEntryIds, RULES_MAX, parseComments, anchorQuote, normMap, SEVERITY, REVIEW_AGENTS, type ReviewAgent, type ReviewContext,
+  buildPrompt, opensWithSpeech, CHARS_MAX, ENTRY_MAX, reviewEntryIds, RULES_MAX, parseComments, anchorQuote, normMap, SEVERITY, REVIEW_AGENTS, type ReviewAgent, type ReviewContext,
 } from "./review";
 
 // ───────────────────────── tipos ─────────────────────────
@@ -142,6 +142,7 @@ interface Bible {
   previous: string; tail: string; tailTitle: string; entities: string; rules: string; where: string;
   missingSummaries: { id: string; title: string; text: string }[]; chapterIndex: number;
   secrets?: string; states?: string;   // só o que envolve quem está em cena
+  edges?: ChapterEdges; openings: string;   // pontas do capítulo no roteiro; como abriram os últimos capítulos escritos
 }
 
 async function bookOrder(bookId: string) {
@@ -177,6 +178,7 @@ export async function buildBible(projectId: string, bookId: string, afterNodeId:
   }
   const withText = story.filter((r) => Number(r.word_count) > 50);
   const last = withText[withText.length - 1];
+  const openings = withText.filter((r) => r.kind === "chapter").slice(-4).map((r) => `- ${String(r.body_text ?? "").trim().replace(/\s+/g, " ").slice(0, 200)}…`).join("\n");
   const tail = last ? String(last.body_text ?? "").slice(-8000) : "";
   const recent = withText.slice(-2).map((r) => String(r.body_text ?? "").slice(-20000)).join("\n");
 
@@ -190,7 +192,7 @@ export async function buildBible(projectId: string, bookId: string, afterNodeId:
   const rules = await ruleEntries(projectId, ids);
 
   return {
-    previous, tail, tailTitle: last ? String(last.title) : "", chapterIndex: story.filter((r) => r.kind === "chapter").length,
+    previous, openings, tail, tailTitle: last ? String(last.title) : "", chapterIndex: story.filter((r) => r.kind === "chapter").length,
     entities: await entityBrief(projectId, ids, ENTRY_MAX, pick.full),
     rules: await entityBrief(projectId, rules.ids, RULES_MAX, rules.full),
     where: `Livro: ${book.title}${afterNodeId && idx >= 0 ? ` · o novo capítulo entra depois de "${order[idx].title}"` : ""}`,
@@ -262,12 +264,35 @@ export function plannerMessages(cfg: AgentConfig, bible: Bible, brief: Brief, pr
   return [{ role: "system" as const, content: system }, { role: "user" as const, content: user }];
 }
 
+/** O que muda na primeira cena de um capítulo. */
+function openingBlock(b: Bible) {
+  return [
+    "## Esta cena ABRE o capítulo",
+    "- Há um corte entre o capítulo anterior e este. No primeiro parágrafo, o leitor precisa saber com quem está, onde e quanto tempo passou. Diga o tempo dentro da frase, na voz do ponto de vista, e não em legenda nem com número de capítulo.",
+    "- Se passaram semanas ou meses, conte em poucas linhas o que aconteceu neles. Se a história volta no tempo ou acontece junto com o capítulo anterior, deixe isso claro logo no começo.",
+    "- NÃO abra com fala: a primeira linha é narração. Uma ou duas frases podem vir antes da primeira batida do roteiro.",
+    "- Não abra por hábito com o clima, com alguém acordando ou com alguém chegando.",
+    b.edges?.start && `### Quando o capítulo começa\n${b.edges.start}`,
+    b.edges?.prev && `### Como acaba o capítulo anterior, no roteiro\n${b.edges.prev}`,
+    b.openings && `### Como abriram os últimos capítulos (abra de outro jeito)\n${b.openings}`,
+  ].filter(Boolean).join("\n");
+}
+/** O que muda na última cena de um capítulo. */
+function closingBlock(b: Bible) {
+  return [
+    "## Esta cena FECHA o capítulo",
+    "- Acabe no gancho do roteiro, dentro da cena: um gesto, uma fala, um fato. Nada de frase bonita, moral, pergunta ao leitor ou resumo do que se aprendeu.",
+    "- Pare assim que o gancho acontecer.",
+    b.edges?.next && `### Como começa o próximo capítulo (só para você saber onde parar; não adiante nada)\n${b.edges.next}`,
+  ].filter(Boolean).join("\n");
+}
+
 export function writerMessages(cfg: AgentConfig, bible: Bible, brief: Brief, plan: Plan, i: number, before: string) {
   const c = plan.cenas[i];
   const system = [
     "Você é o ESCRITOR de um romance em português do Brasil. Escreva UMA cena do capítulo, como prosa final de livro publicado.",
     "Regras: imite a voz, o ritmo, a pessoa narrativa e o tempo verbal do texto anterior; dramatize (cena, ação, diálogo, sensação) em vez de resumir; " +
-    "diálogos com travessão (—) no padrão brasileiro; respeite as fichas e o que já aconteceu; não antecipe cenas seguintes; termine no ponto da virada da cena.",
+    "diálogos com travessão (—) no padrão brasileiro; respeite as fichas e o que já aconteceu; não antecipe cenas seguintes; termine no gancho que o roteiro pede ou, se não houver gancho, no ponto da virada da cena.",
     "Mundo: quando uma regra entrar em cena (magia, tecnologia, dom de espécie), mostre o custo e os sinais descritos na ficha e não passe do limite. Nos lugares, use os sentidos da ficha (som, cheiro, textura, luz) — um ou dois detalhes por vez, nunca a lista inteira.",
     "Evite vícios de texto de IA: nada de \"respirou fundo\", \"o tempo pareceu parar\", \"um arrepio percorreu\", frases de efeito no fim de cada parágrafo, tríades de adjetivos, explicar o que a cena já mostrou.",
     "Formato: só o texto da cena, sem título, sem comentários, sem Markdown (pode usar *itálico* para pensamentos e ênfase). Parágrafos separados por linha em branco.",
@@ -293,7 +318,11 @@ export function writerMessages(cfg: AgentConfig, bible: Bible, brief: Brief, pla
         (r.mine.length || r.general.length) && `## O que os revisores apontaram na versão anterior — resolva TODOS os itens que tocam esta cena\n${[...r.mine, ...r.general.slice(0, 25)].map(itemLine).join("\n")}`,
       ];
     })(),
-    before && `## Texto imediatamente anterior (continue daqui, sem repetir)\n…${before}`,
+    before && (i === 0
+      ? `## Final do capítulo anterior (já acabou: NÃO continue esta cena; serve para a voz e para saber de onde o leitor vem)\n…${before}`
+      : `## Texto imediatamente anterior (continue daqui, sem repetir)\n…${before}`),
+    i === 0 && openingBlock(bible),
+    i === plan.cenas.length - 1 && closingBlock(bible),
     `## Escreva agora a cena ${i + 1} de ${plan.cenas.length}: "${c.titulo}"`,
   ].filter(Boolean).join("\n\n");
   return [{ role: "system" as const, content: system }, { role: "user" as const, content: user }];
@@ -313,7 +342,8 @@ export function editorMessages(cfg: AgentConfig, bible: Bible, brief: Brief, pla
   const system = [
     "Você é o EDITOR-CHEFE de um romance em português do Brasil. Você recebe o rascunho de um capítulo e as observações de revisores especialistas.",
     "Produza a versão final: aplique as observações procedentes (continuidade e regras do mundo têm prioridade), melhore prosa e diálogos onde apontado, " +
-    "corrija gramática, corte repetições e clichês. Ignore observações que você julgar erradas. Preserve a trama, a voz do autor, os acontecimentos do plano e o tamanho (±10%). Não acrescente acontecimentos.",
+    "corrija gramática, corte repetições e clichês. Ignore observações que você julgar erradas. Preserve a trama, a voz do autor, os acontecimentos do plano e o tamanho (±10%). Não acrescente acontecimentos. " +
+    "O capítulo abre situando o leitor (com quem está, onde e quanto tempo passou), com narração e nunca com fala, e acaba no gancho: não acrescente frase de fecho.",
     `Formato: primeiro o capítulo completo (sem título, sem Markdown, *itálico* permitido, "* * *" entre cenas, parágrafos separados por linha em branco). ` +
     `Depois, numa linha sozinha, ${NOTES_SEP} e de 3 a 8 tópicos curtos (começando com "- ") dizendo o que você mudou e o que ficou para o autor decidir.`,
     authorBlock(cfg),
@@ -480,6 +510,7 @@ export async function runWriting(jobId: string) {
   try {
     const bible = await buildBible(job.project_id, job.book_id, job.after_node_id, `${job.brief.goal}\n${planToText(plan)}`, job.brief.povTitle);
     const chapter = await chapterNumber(job.brief.outlineChapterId, bible);
+    bible.edges = await chapterEdges(job.project_id, job.brief.outlineChapterId);
     // ── Escritor
     const wcfg = await agentConfig(job.project_id, "writer");
     await setStep(jobId, "writer", { status: "running", model: wcfg.model, done: 0, total: plan.cenas.length, error: null });
@@ -518,6 +549,7 @@ export async function runWriting(jobId: string) {
       characters: await entityBrief(job.project_id, pick.chars, CHARS_MAX, pick.cited.full),
       rules: await entityBrief(job.project_id, pick.rules.ids, RULES_MAX, pick.rules.full),
       script: await chapterScript(job.brief.outlineChapterId),
+      edges: bible.edges, prevEnd: bible.tail.slice(-1200),
       story: await continuityFor(job.project_id, chapter, job.brief.outlineChapterId ?? null),
     };
     const norm = normMap(plain);
@@ -540,6 +572,10 @@ export async function runWriting(jobId: string) {
         await setStep(jobId, `r:${key}`, { status: "failed", error: (e as Error).message?.slice(0, 300) });
       }
     }));
+    // abertura com fala: conferida sem IA
+    const firstLine = plain.split("\n").find((l) => l.trim()) ?? "";
+    if (opensWithSpeech(plain)) items.push({ agent: "structure", agentLabel: "Abertura", severity: "alta", quote: firstLine.trim().slice(0, 300),
+      message: "O capítulo abre com fala. Abra com narração que diga com quem estamos, onde e quanto tempo passou, e só depois traga a fala.", suggestion: null });
     // vocabulário do mundo: palavras banidas e anacronismos no rascunho (sem IA) viram anotações para o Editor-chefe
     const banned = await activeBanned(job.project_id);
     const seenTerm = new Set<string>();
@@ -575,6 +611,7 @@ export async function runWriting(jobId: string) {
     } else await setStep(jobId, "chief_editor", { status: "skipped" });
 
     const left = [...new Set(scanBanned(proseToPlain(final), banned).filter((h) => h.severity === "bloquear" || banned.find((x) => x.id === h.termId)?.category === "anacronismo").map((h) => h.match.toLowerCase()))];
+    if (opensWithSpeech(proseToPlain(final))) notes = `${notes ? `${notes}\n` : ""}- ATENÇÃO: a versão final ainda abre com fala. Situe o leitor antes, ou use "Reescrever com estas anotações".`;
     if (left.length) notes = `${notes ? `${notes}\n` : ""}- ATENÇÃO: a versão final ainda tem palavras que não existem neste mundo ou estão bloqueadas: ${left.map((w) => `"${w}"`).join(", ")}. Troque antes de aprovar, ou use "Reescrever com estas anotações".`;
     await sql`UPDATE chapter_jobs SET final = ${final}, editor_notes = ${notes}, status = 'ready', step = null, error = null, updated_at = now() WHERE id = ${jobId}`;
   } catch (e) {
