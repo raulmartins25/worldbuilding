@@ -205,7 +205,7 @@ export function StudioView({ projectId }: { projectId: string }) {
                   {m.content && <Rich text={m.content} />}
                   {c.registros && <RecordChips recs={c.registros} onAct={(id, a) => void act(id, a)} />}
                   {c.conflitos?.map((x) => <ConflictCard key={x.key} c={x} onResolve={(ch) => void resolveConflict(m.id, x.key, ch)} />)}
-                  {c.amostras && <SamplesCard samples={c.amostras} active={active} onSend={send} />}
+                  {c.amostras && <SamplesCard samples={c.amostras} kind={c.amostrasTipo} active={active} onSend={send} />}
                   {c.tarefa && <TaskCard t={c.tarefa} projectId={projectId} />}
                   {c.impactos?.map((iid) => <ImpactCard key={iid} id={iid} projectId={projectId} />)}
                   {c.nomes && <NamesCard names={c.nomes} kind={c.nomesTipo} active={active} onSend={send} />}
