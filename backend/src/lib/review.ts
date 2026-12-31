@@ -2,7 +2,7 @@
 // leitura da resposta (JSON) e ancoragem de cada comentário no trecho exato do texto.
 import { chapterEdges, chapterScript, continuityFor, type ChapterEdges } from "./outlineJobs";
 import { sql } from "../db/raw";
-import { citedEntries, entityBrief, FULL_ENTRY_NOTE, ruleEntries, triggeredEntries } from "./storyContext";
+import { citedEntries, entityBrief, FULL_ENTRY_NOTE, ruleEntries, sceneGuides, triggeredEntries } from "./storyContext";
 import { echoReport } from "./dialogue";
 
 export const REVIEW_AGENTS = ["continuity", "world_rules", "dialogue", "prose", "structure", "grammar", "repetition", "critic"] as const;
@@ -19,6 +19,7 @@ export interface ReviewContext {
   characters: string;       // só personagens citados (para o revisor de diálogo)
   rules: string;            // fichas de regras do mundo (magia, religião, conhecimento, espécies)
   script?: string;          // roteiro aprovado das cenas (quando o capítulo vem da Estrutura)
+  guides?: string;          // instruções do autor para o tipo das cenas deste capítulo (ex.: luta)
   edges?: ChapterEdges;     // como acaba o capítulo anterior e como começa o seguinte (roteiro)
   prevEnd?: string;         // as últimas linhas do capítulo anterior, já escritas
   story?: string;           // continuidade registrada na Estrutura (estado, segredos, promessas, o que não revelar)
@@ -87,6 +88,7 @@ export async function loadReviewContext(projectId: string, nodeId: string): Prom
 
   return {
     story, script: await chapterScript((oc?.id as string) ?? null),
+    guides: oc ? await sceneGuides(projectId, (await sql`SELECT number, brief->>'tipo_cena' AS tipo FROM outline_scenes WHERE chapter_id = ${oc.id} ORDER BY number`).map((s) => ({ n: Number(s.number), tipo: s.tipo as string | null }))) : "",
     edges: n.kind === "scene" ? undefined : await chapterEdges(projectId, (oc?.id as string) ?? null),
     nodeId, title: n.title, kind: kindPt, text, words: Number(n.word_count ?? 0), where,
     previous, next: nx ? `- ${nx.title}: ${String(nx.summary).trim().slice(0, 1200)}` : "",
@@ -262,6 +264,7 @@ export function buildPrompt(agent: ReviewAgent, ctx: ReviewContext, author: stri
   const blocks: (string | false)[] = [`## Onde estamos\n${ctx.where}`];
   const script = !!ctx.script && SCRIPT_CHECK[agent];
   if (script) blocks.push(`## Roteiro aprovado das cenas\n${script}\n\n${ctx.script}`);
+  if (ctx.guides && (agent === "prose" || agent === "structure")) blocks.push(`## Instruções do autor para tipos de cena\nNas cenas indicadas, confira se o texto segue estas instruções (registro certo para o momento, trocas permitidas, detalhe obrigatório, vetos). Diga qual foi descumprida.\n\n${ctx.guides}`);
   if (agent === "continuity") blocks.push(ctx.previous && `## O que aconteceu antes (resumos)\n${ctx.previous}`, ctx.cited && `## Fichas do mundo citadas\n${FULL_ENTRY_NOTE}\n\n${ctx.cited}`, ctx.rules && `## Regras do mundo\n${ctx.rules}`,
     !!ctx.story && `## Continuidade registrada na Estrutura\n${ctx.story}`);
   if (agent === "world_rules") blocks.push(ctx.rules && `## Regras do mundo\n${ctx.rules}`, ctx.cited && `## Fichas citadas\n${FULL_ENTRY_NOTE}\n\n${ctx.cited}`,
