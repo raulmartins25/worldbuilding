@@ -2,14 +2,14 @@
 // e depois da aprovação o Arquivista. Cada etapa roda em segundo plano e grava o andamento em chapter_jobs.
 import { sql } from "../db/raw";
 import { agentConfig, authorBlock, runAgent, type AgentConfig } from "./agentRunner";
-import { citedEntries, entityBrief } from "./storyContext";
+import { citedEntries, entityBrief, FULL_ENTRY_NOTE, ruleEntries, sceneEntries } from "./storyContext";
 import { beatLine, normalizeBrief, sceneBriefText, type SceneBrief } from "./outline";
-import { continuityFor, promisesText, secretsText } from "./outlineJobs";
+import { chapterScript, continuityFor, promisesText, secretsForScene, secretsText, statesBefore } from "./outlineJobs";
 import { MODELS } from "./agents";
 import { activeBanned, scanBanned } from "./voice";
 import { runJsonAgent } from "./jsonAgent";
 import {
-  buildPrompt, parseComments, anchorQuote, normMap, SEVERITY, REVIEW_AGENTS, type ReviewAgent, type ReviewContext,
+  buildPrompt, CHARS_MAX, ENTRY_MAX, reviewEntryIds, RULES_MAX, parseComments, anchorQuote, normMap, SEVERITY, REVIEW_AGENTS, type ReviewAgent, type ReviewContext,
 } from "./review";
 
 // ───────────────────────── tipos ─────────────────────────
@@ -102,7 +102,7 @@ export function normalizePlan(p: Partial<Plan>, words: number): Plan {
     objetivo: c.objetivo ? String(c.objetivo).slice(0, 1200) : undefined,
     conflito: c.conflito ? String(c.conflito).slice(0, 1200) : undefined,
     virada: c.virada ? String(c.virada).slice(0, 1200) : undefined,
-    batidas: Array.isArray(c.batidas) ? c.batidas.map((b) => String(b).slice(0, 600)).filter(Boolean).slice(0, 15) : [],
+    batidas: Array.isArray(c.batidas) ? c.batidas.map((b) => String(b).slice(0, 3500)).filter(Boolean).slice(0, 15) : [],
     personagens: Array.isArray(c.personagens) ? c.personagens.map((b) => String(b).slice(0, 120)).slice(0, 15) : [],
     palavras: Math.max(150, Math.min(6000, Math.round(Number(c.palavras) || 0) || 0)),
     ...(c.roteiro && typeof c.roteiro === "object" ? { roteiro: normalizeBrief(c.roteiro) } : {}),
@@ -141,6 +141,7 @@ export function planToText(p: Plan) {
 interface Bible {
   previous: string; tail: string; tailTitle: string; entities: string; rules: string; where: string;
   missingSummaries: { id: string; title: string; text: string }[]; chapterIndex: number;
+  secrets?: string; states?: string;   // só o que envolve quem está em cena
 }
 
 async function bookOrder(bookId: string) {
@@ -179,23 +180,49 @@ export async function buildBible(projectId: string, bookId: string, afterNodeId:
   const tail = last ? String(last.body_text ?? "").slice(-8000) : "";
   const recent = withText.slice(-2).map((r) => String(r.body_text ?? "").slice(-20000)).join("\n");
 
-  const cited = await citedEntries(projectId, `${recent}\n${extra}\n${povTitle ?? ""}`);
-  const ids = cited.map((c) => c.entry.id).slice(0, 30);
+  // primeiro o que o capítulo pede; depois o que apareceu nos capítulos anteriores
+  const pick = await sceneEntries(projectId, `${extra}\n${povTitle ?? ""}`, recent);
+  const ids = pick.ids;
   if (povTitle) {
     const [pv] = await sql`SELECT id FROM entries WHERE project_id = ${projectId} AND lower(title) = lower(${povTitle}) LIMIT 1`;
-    if (pv && !ids.includes(pv.id as string)) ids.unshift(pv.id as string);
+    if (pv && !ids.includes(pv.id as string)) { ids.unshift(pv.id as string); pick.full.add(pv.id as string); }
   }
-  const ruleRows = await sql`
-    SELECT id FROM entries WHERE project_id = ${projectId} AND status <> 'archived'
-      AND type IN ('magic_system', 'religion', 'lore', 'species', 'faction')
-    ORDER BY (status = 'canon') DESC, importance DESC, updated_at DESC LIMIT 20`;
+  const rules = await ruleEntries(projectId, ids);
 
   return {
     previous, tail, tailTitle: last ? String(last.title) : "", chapterIndex: story.filter((r) => r.kind === "chapter").length,
-    entities: await entityBrief(projectId, ids, 16000),
-    rules: await entityBrief(projectId, ruleRows.map((r) => r.id as string).filter((id) => !ids.includes(id)), 7000),
+    entities: await entityBrief(projectId, ids, ENTRY_MAX, pick.full),
+    rules: await entityBrief(projectId, rules.ids, RULES_MAX, rules.full),
     where: `Livro: ${book.title}${afterNodeId && idx >= 0 ? ` · o novo capítulo entra depois de "${order[idx].title}"` : ""}`,
     missingSummaries: withText.filter((r) => !r.summary).slice(-12).map((r) => ({ id: r.id as string, title: String(r.title), text: String(r.body_text ?? "") })),
+  };
+}
+
+/** Número do capítulo na história: o do Roteiro, se veio de lá; senão a posição no livro. */
+async function chapterNumber(outlineChapterId: string | null | undefined, bible: Bible) {
+  const [oc] = outlineChapterId ? await sql`SELECT number FROM outline_chapters WHERE id = ${outlineChapterId}` : [];
+  return oc ? Number(oc.number) : bible.chapterIndex + 1;
+}
+
+/** Nomes de personagens (pelo título da ficha) num trecho do roteiro. */
+async function castOf(projectId: string, text: string) {
+  return (await citedEntries(projectId, text)).filter((c) => c.entry.type === "character").map((c) => c.entry.title);
+}
+
+/** O contexto de UMA cena: fichas completas de quem e do que está nela, regras, segredos e estado de quem está em cena. */
+export async function sceneBible(projectId: string, bible: Bible, plan: Plan, i: number, chapter: number, povTitle?: string | null): Promise<Bible> {
+  const c = plan.cenas[i], r = c.roteiro;
+  const people = [...(c.personagens ?? []), ...(r?.presentes ?? []).map((p) => p.nome), c.pov, r?.pov, !c.pov && !r?.pov ? povTitle : ""].filter(Boolean).join("\n");
+  const main = [people, c.onde, r?.local].filter(Boolean).join("\n");
+  const text = [c.titulo, c.objetivo, c.conflito, c.virada, ...(c.batidas ?? []), r ? sceneBriefText(r) : ""].filter(Boolean).join("\n");
+  const pick = await sceneEntries(projectId, main, text, `${plan.logline}\n${planToText(plan)}`);
+  const rules = await ruleEntries(projectId, pick.ids);
+  const cast = await castOf(projectId, people);
+  const states = (await statesBefore(projectId, chapter)).split("\n").filter((l) => cast.some((n) => l.startsWith(`- ${n} (`))).join("\n");
+  return {
+    ...bible, states, secrets: await secretsForScene(projectId, chapter, cast),
+    entities: await entityBrief(projectId, pick.ids, ENTRY_MAX, pick.full),
+    rules: await entityBrief(projectId, rules.ids, RULES_MAX, rules.full),
   };
 }
 
@@ -250,9 +277,11 @@ export function writerMessages(cfg: AgentConfig, bible: Bible, brief: Brief, pla
     authorBlock(cfg),
   ].filter(Boolean).join("\n\n");
   const user = [
-    bible.entities && `## Fichas do mundo\n${bible.entities}`,
+    bible.entities && `## Fichas do mundo\n${FULL_ENTRY_NOTE}\n\n${bible.entities}`,
     bible.rules && `## Regras do mundo\n${bible.rules}`,
     bible.previous && `## Resumo do livro até aqui\n${bible.previous.slice(-4000)}`,
+    bible.states && `## Como cada um chega a este capítulo\n${bible.states}`,
+    bible.secrets && `## Segredos de quem está em cena (para você não errar o que cada um sabe; a verdade não vai para o texto antes da hora)\n${bible.secrets}`,
     `## Plano do capítulo\n${planToText(plan)}`,
     c.roteiro && `## Roteiro completo desta cena (siga à risca: estado de entrada dos personagens, o que cada um sabe e não sabe, o que NÃO pode ser revelado, regras do mundo e tratamento)\n${sceneBriefText(c.roteiro)}`,
     brief.notes && `## Notas do autor\n${brief.notes}`,
@@ -293,7 +322,8 @@ export function editorMessages(cfg: AgentConfig, bible: Bible, brief: Brief, pla
   const user = [
     `## Briefing\n${briefText(brief)}`,
     `## Plano\n${planToText(plan)}`,
-    bible.entities && `## Fichas do mundo\n${bible.entities.slice(0, 10000)}`,
+    bible.entities && `## Fichas do mundo\n${FULL_ENTRY_NOTE}\n\n${bible.entities}`,
+    bible.secrets && `## Segredos de quem está no capítulo (não entregue nada antes da hora)\n${bible.secrets}`,
     `## Observações dos revisores (${comments.length})\n${list || "(nenhuma)"}`,
     `## Rascunho\n${draft}`,
   ].filter(Boolean).join("\n\n");
@@ -449,6 +479,7 @@ export async function runWriting(jobId: string) {
   const plan = job.plan!;
   try {
     const bible = await buildBible(job.project_id, job.book_id, job.after_node_id, `${job.brief.goal}\n${planToText(plan)}`, job.brief.povTitle);
+    const chapter = await chapterNumber(job.brief.outlineChapterId, bible);
     // ── Escritor
     const wcfg = await agentConfig(job.project_id, "writer");
     await setStep(jobId, "writer", { status: "running", model: wcfg.model, done: 0, total: plan.cenas.length, error: null });
@@ -460,7 +491,7 @@ export async function runWriting(jobId: string) {
       await sql`UPDATE chapter_jobs SET step = ${`Escrevendo a cena ${i + 1} de ${plan.cenas.length}: ${plan.cenas[i].titulo}`} WHERE id = ${jobId}`;
       const before = i === 0 ? bible.tail : scenes.join("\n\n* * *\n\n").slice(-8000);
       const words = plan.cenas[i].palavras ?? 800;
-      const r = await runAgent(wcfg, writerMessages(wcfg, bible, job.brief, plan, i, before), { ...meta, action: "write", maxTokens: Math.min(16000, Math.round(words * 3) + 2500) });
+      const r = await runAgent(wcfg, writerMessages(wcfg, await sceneBible(job.project_id, bible, plan, i, chapter, job.brief.povTitle), job.brief, plan, i, before), { ...meta, action: "write", maxTokens: Math.min(16000, Math.round(words * 3) + 2500) });
       wcost += r.costUsd;
       await addCost(jobId, r.costUsd);
       const so = splitOpen(r.text);
@@ -478,17 +509,16 @@ export async function runWriting(jobId: string) {
     const reviewers = job.brief.reviewers.filter((k) => (REVIEW_AGENTS as readonly string[]).includes(k));
     await sql`UPDATE chapter_jobs SET step = ${`Revisando com ${reviewers.length} revisores`} WHERE id = ${jobId}`;
     const plain = proseToPlain(draft);
-    const cited = await citedEntries(job.project_id, plain);
+    const pick = await reviewEntryIds(job.project_id, plain, await citedEntries(job.project_id, plain));
     const ctx: ReviewContext = {
       nodeId: "", title: plan.titulo || "Novo capítulo", kind: "capítulo", text: plain, words: countWords(plain),
       where: `${bible.where}\nCapítulo novo (rascunho): "${plan.titulo}"${job.brief.povTitle ? `\nPonto de vista: ${job.brief.povTitle}` : ""}`,
       previous: bible.previous, next: "",
-      cited: await entityBrief(job.project_id, cited.map((c) => c.entry.id).slice(0, 30), 14000),
-      characters: await entityBrief(job.project_id, cited.filter((c) => c.entry.type === "character").map((c) => c.entry.id).slice(0, 15), 9000),
-      rules: bible.rules,
-      story: await continuityFor(job.project_id, job.brief.outlineChapterId
-        ? Number((await sql`SELECT number FROM outline_chapters WHERE id = ${job.brief.outlineChapterId}`)[0]?.number ?? bible.chapterIndex + 1)
-        : bible.chapterIndex + 1, job.brief.outlineChapterId ?? null),
+      cited: await entityBrief(job.project_id, pick.cited.ids, ENTRY_MAX, pick.cited.full),
+      characters: await entityBrief(job.project_id, pick.chars, CHARS_MAX, pick.cited.full),
+      rules: await entityBrief(job.project_id, pick.rules.ids, RULES_MAX, pick.rules.full),
+      script: await chapterScript(job.brief.outlineChapterId),
+      story: await continuityFor(job.project_id, chapter, job.brief.outlineChapterId ?? null),
     };
     const norm = normMap(plain);
     const items: ReviewItem[] = [];
@@ -536,7 +566,7 @@ export async function runWriting(jobId: string) {
       await setStep(jobId, "chief_editor", { status: "running", model: ecfg.model });
       await sql`UPDATE chapter_jobs SET step = 'Editor-chefe preparando a versão final' WHERE id = ${jobId}`;
       const words = countWords(plain);
-      const r = await runAgent(ecfg, editorMessages(ecfg, bible, job.brief, plan, draft, items), { ...meta, action: "edit", maxTokens: Math.min(32000, Math.round(words * 2.6) + 3000) });
+      const r = await runAgent(ecfg, editorMessages(ecfg, { ...bible, secrets: await secretsForScene(job.project_id, chapter, await castOf(job.project_id, planToText(plan))) }, job.brief, plan, draft, items), { ...meta, action: "edit", maxTokens: Math.min(32000, Math.round(words * 2.6) + 3000) });
       await addCost(jobId, r.costUsd);
       const out = splitEditor(r.text);
       if (countWords(out.text) >= words * 0.5) { final = out.text; notes = out.notes; }
@@ -584,7 +614,7 @@ export async function runRewriteCheck(jobId: string) {
   try {
     const bible = await buildBible(job.project_id, job.book_id, job.after_node_id, `${job.brief.goal}\n${proseToPlain(String(row?.draft ?? "")).slice(0, 20000)}`, job.brief.povTitle);
     const cfg = await agentConfig(job.project_id, "guardian");
-    const r = await runJsonAgent(cfg, rewriteCheckMessages(cfg, bible.rules, bible.entities.slice(0, 12000), items, open),
+    const r = await runJsonAgent(cfg, rewriteCheckMessages(cfg, bible.rules, bible.entities, items, open),
       { projectId: job.project_id, userId: job.user_id ?? undefined, action: "rewrite_check", maxTokens: 5000 });
     await addCost(jobId, r.costUsd);
     const out = parseJson<{ decisoes?: any[] }>(r.text);
