@@ -14,7 +14,7 @@ export const DESFECHOS: Record<Exclude<Desfecho, "">, string> = {
   nao: "Não (falha)", nao_e: "Não, e… (falha e ainda piora)",
 };
 export interface SceneBrief {
-  titulo?: string; pov?: string; local?: string; quando?: string; hora?: string; clima?: string; sentidos?: string; tempo_desde_anterior?: string;
+  titulo?: string; contexto?: string; falas_modelo?: string[]; pov?: string; local?: string; quando?: string; hora?: string; clima?: string; sentidos?: string; tempo_desde_anterior?: string;
   presentes?: Present[];
   objetivo?: string; obstaculo?: string; em_jogo?: string; virada?: string; desfecho?: Desfecho; resultado?: string; saida?: string; gancho?: string;
   valor?: string; valor_inicio?: string; valor_fim?: string;
@@ -28,12 +28,12 @@ export interface SceneBrief {
 export interface Check { gravidade: "alta" | "media" | "baixa"; texto: string; capitulo?: number | null; }
 
 const S = (v: unknown, max = 2000) => (v == null ? "" : String(v).trim().slice(0, max));
-const LIST = (v: unknown, max = 12) => (Array.isArray(v) ? v.map((x) => S(x, 600)).filter(Boolean).slice(0, max) : []);
+const LIST = (v: unknown, max = 12, len = 1200) => (Array.isArray(v) ? v.map((x) => S(x, len)).filter(Boolean).slice(0, max) : []);
 /** Batidas: aceita o formato antigo (lista de frases) e o novo ({acao, subtexto, sentidos}). */
 export function normBeats(v: unknown, max = 15): Batida[] {
   if (!Array.isArray(v)) return [];
-  return v.map((x: any) => (typeof x === "string" ? { acao: S(x, 600) } : x && typeof x === "object"
-    ? { acao: S(x.acao ?? x.texto ?? x.batida, 600), subtexto: S(x.subtexto, 400), sentidos: S(x.sentidos, 400) } : { acao: "" }))
+  return v.map((x: any) => (typeof x === "string" ? { acao: S(x, 2000) } : x && typeof x === "object"
+    ? { acao: S(x.acao ?? x.texto ?? x.batida, 2000), subtexto: S(x.subtexto, 1000), sentidos: S(x.sentidos, 400) } : { acao: "" }))
     .filter((b) => b.acao).slice(0, max)
     .map((b) => Object.fromEntries(Object.entries(b).filter(([, val]) => val)) as unknown as Batida);
 }
@@ -50,8 +50,8 @@ export function normalizeBrief(b: any): SceneBrief {
     quer: S(p.quer, 400), esconde: S(p.esconde, 400), itens: S(p.itens, 300),
   }));
   return {
-    titulo: S(b.titulo, 160), pov: S(b.pov, 120), local: S(b.local, 400), quando: S(b.quando, 300),
-    hora: S(b.hora, 120), clima: S(b.clima, 300), sentidos: S(b.sentidos, 800), tempo_desde_anterior: S(b.tempo_desde_anterior, 200),
+    titulo: S(b.titulo, 160), contexto: S(b.contexto, 4000), falas_modelo: LIST(b.falas_modelo, 40), pov: S(b.pov, 120), local: S(b.local, 400), quando: S(b.quando, 300),
+    hora: S(b.hora, 120), clima: S(b.clima, 300), sentidos: S(b.sentidos, 800), tempo_desde_anterior: S(b.tempo_desde_anterior, 600),
     presentes,
     objetivo: S(b.objetivo), obstaculo: S(b.obstaculo), em_jogo: S(b.em_jogo), virada: S(b.virada), desfecho: DESF(b.desfecho), resultado: S(b.resultado), saida: S(b.saida), gancho: S(b.gancho),
     valor: S(b.valor, 160), valor_inicio: S(b.valor_inicio, 300), valor_fim: S(b.valor_fim, 300),
@@ -73,6 +73,7 @@ export function sceneBriefText(b: SceneBrief) {
   const L: string[] = [];
   const add = (label: string, v?: string) => { if (v && v.trim()) L.push(`${label}: ${v.trim()}`); };
   const list = (label: string, v?: string[]) => { if (v?.length) L.push(`${label}:\n${v.map((x) => `- ${x}`).join("\n")}`); };
+  if (b.contexto?.trim()) L.push("### Contexto (só para quem escreve: explica a cena, não vai para o texto)", b.contexto.trim());
   L.push("### Onde e quando");
   add("Ponto de vista", b.pov); add("Local", b.local); add("Quando", b.quando); add("Hora do dia", b.hora); add("Clima e luz", b.clima);
   add("Paleta de sentidos (o que se ouve, cheira, toca, prova)", b.sentidos); add("Tempo desde a cena anterior", b.tempo_desde_anterior);
@@ -91,6 +92,7 @@ export function sceneBriefText(b: SceneBrief) {
   if (b.valor || b.valor_inicio || b.valor_fim) add("Valor que muda", `${b.valor || "?"}: ${b.valor_inicio || "?"} → ${b.valor_fim || "?"} (a cena precisa entregar essa mudança)`);
   add("Como cada um sai", b.saida); add("Gancho", b.gancho);
   if (b.batidas?.length) L.push("Batidas, em ordem (o subtexto é o que fica por baixo: NÃO diga, deixe o leitor sentir):\n" + b.batidas.map((x) => `- ${beatLine(x)}`).join("\n"));
+  if (b.falas_modelo?.length) L.push("### Falas-modelo (o autor já aprovou o tom e o que precisa ser dito; podem ser adaptadas ao que acontece em volta, e a cena tem mais do que elas)", ...b.falas_modelo.map((x) => `- ${x}`));
   L.push("### Função na trama");
   add("Momento da estrutura", b.momento); add("Subtrama", b.subtrama); add("Tema", b.tema); list("Pistas a plantar", b.pistas); list("Promessas a pagar", b.pagamentos);
   add("O leitor descobre", b.revela); add("NÃO pode ser revelado ainda", b.nao_revelar);
