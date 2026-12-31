@@ -85,6 +85,20 @@ export async function triggeredEntries(projectId: string, text: string): Promise
   })).map((r) => r.id as string);
 }
 
+const typesOf = (s: unknown) => String(s ?? "").split(/[,;\n]/).map((x) => foldTxt(x.trim())).filter(Boolean);
+
+/** Instruções do autor para um tipo de cena: fichas com o campo "tipo_de_cena" (ex.: "luta") valem para as cenas do roteiro
+ *  marcadas com o mesmo tipo. Com mais de uma cena, diz em quais cada instrução vale. */
+export async function sceneGuides(projectId: string, scenes: { n: number; tipo?: string | null }[]): Promise<string> {
+  if (!scenes.some((s) => typesOf(s.tipo).length)) return "";
+  const rows = await sql`SELECT title, body, metadata->>'tipo_de_cena' AS t FROM entries
+    WHERE project_id = ${projectId} AND status <> 'archived' AND coalesce(metadata->>'tipo_de_cena', '') <> '' ORDER BY importance DESC, title`;
+  return rows.map((r) => {
+    const hit = scenes.filter((s) => typesOf(s.tipo).some((x) => typesOf(r.t).includes(x))).map((s) => s.n);
+    return hit.length ? `### ${r.title}${scenes.length > 1 ? ` (vale para: cena ${hit.join(", cena ")})` : ""}\n${bodyText(r.body)}` : "";
+  }).filter(Boolean).join("\n\n");
+}
+
 /** Fichas escolhidas para um pedido, em ordem de importância, e quais delas vão com o texto completo. */
 export interface EntryPick { ids: string[]; full: Set<string>; }
 
@@ -135,7 +149,7 @@ export async function entityBrief(projectId: string, ids: string[], maxChars = 9
     if (e.aliases?.length) lines.push(`Também chamado de: ${e.aliases.join(", ")}`);
     if (e.summary) lines.push(e.summary.trim());
     const min = lines.join("\n");
-    const md = Object.entries(e.metadata ?? {}).filter(([k, v]) => k !== "usar_quando" && v != null && String(v).trim());
+    const md = Object.entries(e.metadata ?? {}).filter(([k, v]) => k !== "usar_quando" && k !== "tipo_de_cena" && v != null && String(v).trim());
     if (md.length) lines.push(md.map(([k, v]) => `${k}: ${String(v).slice(0, cut)}`).join(" · "));
     const at = attrs.filter((a) => a.entry_id === e.id);
     if (at.length) lines.push(at.map((a) => `${a.key}: ${a.value ?? ""}${a.unit ? ` ${a.unit}` : ""}`).join(" · "));
