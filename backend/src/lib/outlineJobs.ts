@@ -97,6 +97,28 @@ export async function secretsForScene(pid: string, chapter: number, cast: string
   return out.join("\n");
 }
 
+/** As pontas de um capítulo roteirizado: como acaba o anterior, quando este começa e como começa o seguinte. */
+export interface ChapterEdges { prev: string; start: string; next: string; }
+export async function chapterEdges(pid: string, outlineChapterId?: string | null): Promise<ChapterEdges> {
+  const none = { prev: "", start: "", next: "" };
+  if (!outlineChapterId) return none;
+  const [c] = await sql`SELECT number FROM outline_chapters WHERE id = ${outlineChapterId} AND project_id = ${pid}`;
+  if (!c) return none;
+  const scene = async (number: number, last: boolean) => {
+    const [r] = await sql`SELECT c.title, c.pov, s.brief FROM outline_chapters c JOIN outline_scenes s ON s.chapter_id = c.id
+      WHERE c.project_id = ${pid} AND c.number = ${number} ORDER BY s.number ${last ? sql`DESC` : sql`ASC`} LIMIT 1`;
+    return r ? { title: String(r.title), b: normalizeBrief(r.brief), pov: String(r.brief?.pov || r.pov || "") } : null;
+  };
+  const line = (l: (string | false | undefined)[]) => l.filter(Boolean).join("\n");
+  const when = (b: { quando?: string; hora?: string }) => [b.quando, b.hora].filter(Boolean).join(" ");
+  const p = await scene(Number(c.number) - 1, true), me = await scene(Number(c.number), false), n = await scene(Number(c.number) + 1, false);
+  return {
+    prev: p ? line([`"${p.title}"`, p.pov && `Ponto de vista: ${p.pov}`, p.b.local && `Onde: ${p.b.local}`, when(p.b) && `Quando: ${when(p.b)}`, p.b.gancho && `Acaba em: ${p.b.gancho}`]) : "",
+    start: me ? line([when(me.b) && `Quando: ${when(me.b)}`, me.b.tempo_desde_anterior && `Tempo desde a cena anterior: ${me.b.tempo_desde_anterior}`]) : "",
+    next: n ? line([`"${n.title}"`, n.pov && `Ponto de vista: ${n.pov}`, n.b.local && `Onde: ${n.b.local}`, when(n.b) && `Quando: ${when(n.b)}`, n.b.batidas?.[0] && `Começa com: ${n.b.batidas[0].acao.slice(0, 500)}`]) : "",
+  };
+}
+
 /** Os roteiros das cenas de um capítulo, em ordem, para quem revisa. */
 export async function chapterScript(outlineChapterId?: string | null) {
   if (!outlineChapterId) return "";
