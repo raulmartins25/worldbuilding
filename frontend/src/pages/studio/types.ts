@@ -6,7 +6,7 @@ export interface NameSug { nome: string; nota: string; parecido: boolean; }
 export interface Conflict { key: string; section: string; title: string; atual: string; novo: string; resolved?: "manter" | "trocar"; }
 export interface Applied { op: string; key: string; title: string; status?: string; itemId?: string; skipped?: string; }
 export interface Card {
-  pergunta?: Question; amostras?: Sample[]; nomes?: NameSug[]; nomesTipo?: string; conflitos?: Conflict[];
+  pergunta?: Question; amostras?: Sample[]; amostrasTipo?: string; nomes?: NameSug[]; nomesTipo?: string; conflitos?: Conflict[];
   registros?: Applied[]; fase?: { concluida: boolean; fase: string; resumo: string; aprovada?: boolean };
   tarefa?: { id: string | null; kind: string; label: string; error?: string };
   impactos?: string[]; impacto?: string;
