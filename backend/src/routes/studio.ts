@@ -7,13 +7,14 @@ import { sql } from "../db/raw";
 import { httpError, requireProject } from "../lib/guard";
 import { parseJson, runJsonAgent } from "../lib/jsonAgent";
 import { PHASES, PHASE_BY_KEY, PHASE_ORDER, SECTIONS, phaseProgress } from "../lib/studioCatalog";
-import { bibleDelta, bibleDigest, conductorMessages, materializeMessages, samplesMessages, summaryMessages, type BibleItem } from "../lib/studio";
+import { bibleDelta, bibleDigest, combatSamplesMessages, conductorMessages, materializeMessages, samplesMessages, summaryMessages, type BibleItem } from "../lib/studio";
 import { namesMessages, nameClashes } from "../lib/names";
 import { putBlock, upsertEntries, linkEntries, type Ficha } from "../lib/worldWriter";
 import { JOB_LABEL, arcRow, arcText, chaptersText, startOutlineJob } from "../lib/outlineJobs";
 import { STRUCTURES } from "../lib/structures";
 import { startImpact } from "../lib/impact";
 import { syncRuleFromBible } from "../lib/rules";
+import { COMBAT_KEY, syncCombatFromBible } from "../lib/combat";
 import { agentConfig, runAgent } from "../lib/agentRunner";
 
 const LIVE = ["decidido", "proposta", "aberto"];
@@ -145,7 +146,7 @@ function assistantAsText(m: MsgRow) {
     const opts = (c.pergunta.opcoes ?? []).map((o: any, i: number) => `${String.fromCharCode(65 + i)}) ${o.texto}`).join(" | ");
     parts.push(`[Perguntei: ${c.pergunta.texto}${opts ? ` Opções: ${opts}` : ""}${c.pergunta.recomendada ? ` Recomendei a ${String.fromCharCode(64 + c.pergunta.recomendada)}.` : ""}]`);
   }
-  if (c.amostras) parts.push(`[Mostrei ${c.amostras.length} amostras de voz: ${c.amostras.map((a: any, i: number) => `${String.fromCharCode(65 + i)}) ${a.rotulo}`).join(", ")}]`);
+  if (c.amostras) parts.push(`[Mostrei ${c.amostras.length} amostras de ${c.amostrasTipo === "luta" ? "luta (para decidir estilo.combate)" : "voz"}: ${c.amostras.map((a: any, i: number) => `${String.fromCharCode(65 + i)}) ${a.rotulo}`).join(", ")}]`);
   if (c.nomes) parts.push(`[Sugeri nomes: ${c.nomes.map((n: any) => n.nome).join(", ")}]`);
   if (c.fase?.concluida) parts.push(`[Fechei a fase e pedi aprovação do resumo]`);
   if (c.conflitos?.length) parts.push(`[Contradição com a bíblia mostrada ao autor: ${c.conflitos.map((x: Conflict) => x.key).join(", ")}]`);
@@ -370,6 +371,7 @@ export async function studioRoutes(app: FastifyInstance) {
       const outline = phase.key === "estrutura" || s.phases_done.includes("elenco") ? await outlineSummary(pid) : "";
       const { snapshot, delta } = await bibleSnapshot(s, items);
       const ctx = { phase, covered: phaseProgress(phase, items.map((i) => i.key)).covered, snapshot, delta, summary: s.summary, mode: s.mode, phasesDone: s.phases_done, kickoff: !!b.kickoff && !b.text, names, outline,
+        askCombat: s.phases_done.includes("voz") && phase.key !== "voz" && !items.some((i) => i.key === COMBAT_KEY),
         structures: phase.key === "estrutura" ? STRUCTURES.map((x) => `- ${x.key}: ${x.name} — ${x.summary} (boa para: ${x.bestFor})`).join("\n") : "" };
       const history = await historyFor(s);
       type TurnOut = { fala?: string; registros?: Rec[]; pergunta?: any; ferramenta?: any; fase?: { concluida?: boolean; resumo?: string }; modo?: string };
@@ -404,10 +406,12 @@ export async function studioRoutes(app: FastifyInstance) {
       const tool = out.ferramenta;
       if (tool?.nome === "amostras") {
         const wcfg = await agentConfig(pid, "writer");
+        const fight = String(tool.tipo ?? "") === "luta";
         const scene = String(tool.cena ?? "").trim() || items.find((i) => i.key === "intencao.cena_desejada")?.body || "a cena que o autor mais quer escrever";
-        const sr = await runJsonAgent(wcfg, samplesMessages(wcfg, bibleDigest(items, 20000), scene), { projectId: pid, userId: req.user.sub, action: "studio_samples", maxTokens: 6000 });
+        const sr = await runJsonAgent(wcfg, (fight ? combatSamplesMessages : samplesMessages)(wcfg, bibleDigest(items, 20000), scene), { projectId: pid, userId: req.user.sub, action: "studio_samples", maxTokens: 6000 });
         cost += sr.costUsd;
         card.amostras = (parseJson<{ amostras?: any[] }>(sr.text).amostras ?? []).slice(0, 3).map((a) => ({ rotulo: String(a.rotulo ?? ""), como: String(a.como ?? ""), texto: String(a.texto ?? "") })).filter((a) => a.texto);
+        if (fight) card.amostrasTipo = "luta";
         delete card.pergunta;
       } else if (tool?.nome === "nomes") {
         const lcfg = await agentConfig(pid, "linguist");
@@ -437,6 +441,7 @@ export async function studioRoutes(app: FastifyInstance) {
       const impactos: string[] = [];
       for (const a of applied) {
         if (a.key.startsWith("estilo.regra.")) await syncRuleFromBible(pid, a.key);
+        await syncCombatFromBible(pid, a.key);
         if (a.op === "alterar" && a.before) { const iid = await startImpact(pid, req.user.sub, a.key, a.title, a.before, a.after ?? ""); if (iid) impactos.push(iid); }
       }
       if (impactos.length) card.impactos = impactos;
@@ -503,6 +508,7 @@ export async function studioRoutes(app: FastifyInstance) {
       }
     }
     await syncRuleFromBible(pid, key);
+    await syncCombatFromBible(pid, key);
     return { ok: true };
   });
 
@@ -521,6 +527,7 @@ export async function studioRoutes(app: FastifyInstance) {
       const nid = await insertItem(pid, c.key, c.section, c.title, c.novo, "decidido", m.id as string, { decidedBy: "autor", supersedes: (live?.id as string) ?? null });
       await log(pid, nid, c.key, "alterado", (live?.body as string) ?? null, c.novo, "autor");
       await syncRuleFromBible(pid, c.key);
+      await syncCombatFromBible(pid, c.key);
       const iid = await startImpact(pid, req.user.sub, c.key, c.title, c.atual, c.novo);
       if (iid) await sql`INSERT INTO studio_messages (studio_id, role, content, card) VALUES (${s.id}, 'note', ${`O Guardião está procurando o que a mudança em "${c.title}" afeta.`}, ${sql.json({ impacto: iid } as never)})`;
     } else await log(pid, c.atualId, c.key, "mantido", c.atual, null, "autor");
